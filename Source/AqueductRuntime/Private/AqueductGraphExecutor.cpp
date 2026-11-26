@@ -173,8 +173,8 @@ bool FAqueductGraphExecutor::LoadGraph(const FString& GraphToml)
 		return false;
 	}
 
-	UE_LOG(LogAqueduct, Log, TEXT("Graph loaded: %d nodes, resolution %d"),
-		aqueduct_graph_node_count(Graph), aqueduct_graph_resolution(Graph));
+	UE_LOG(LogAqueduct, Log, TEXT("Graph loaded: %d nodes, resolution %ux%u"),
+		aqueduct_graph_node_count(Graph), aqueduct_graph_resolution_width(Graph), aqueduct_graph_resolution_height(Graph));
 	LastRenderedSigs.Empty();
 	LastRenderedTimes.Empty();
 	RefreshNodeSignatures();
@@ -264,7 +264,7 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 		return false;
 	}
 
-	const FString PlanJson = FfiToString(aqueduct_graph_execution_plan_json_versioned(Graph, Registry, 2));
+	const FString PlanJson = FfiToString(aqueduct_graph_execution_plan_json_versioned(Graph, Registry, 3));
 	if (PlanJson.IsEmpty())
 	{
 		UE_LOG(LogAqueduct, Error, TEXT("Execution plan failed: %s"), *GetLastError());
@@ -296,6 +296,16 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 			}
 			FExecutionPlanNode Entry;
 			Node->TryGetStringField(TEXT("kind"), Entry.Kind);
+			{
+				const FIntPoint GraphExtent = GetExtent();
+				double NodeW = (double)FMath::Max(1, GraphExtent.X);
+				double NodeH = (double)FMath::Max(1, GraphExtent.Y);
+				Node->TryGetNumberField(TEXT("width"), NodeW);
+				Node->TryGetNumberField(TEXT("height"), NodeH);
+				Entry.Width = FMath::Max(1u, (uint32)NodeW);
+				Entry.Height = FMath::Max(1u, (uint32)NodeH);
+				Node->TryGetBoolField(TEXT("is_constant"), Entry.bIsConstant);
+			}
 			Node->TryGetStringField(TEXT("format"), Entry.Format);
 			Node->TryGetStringField(TEXT("compute_format"), Entry.ComputeFormat);
 			if (!ensure(Node->TryGetBoolField(TEXT("clamp_output"), Entry.bClampOutput))) return false;
@@ -347,7 +357,7 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 			const TSharedPtr<FJsonObject>* PassPlan = nullptr;
 			if (Node->TryGetObjectField(TEXT("pass_plan"), PassPlan))
 			{
-				if (!ensure((*PassPlan)->GetIntegerField(TEXT("version")) == 2)) return false;
+				if (!ensure((*PassPlan)->GetIntegerField(TEXT("version")) == 3)) return false;
 				Entry.bClearPassOutputs = (*PassPlan)->GetBoolField(TEXT("clear_outputs"));
 				for (const auto& ResourceValue : (*PassPlan)->GetArrayField(TEXT("resources")))
 				{
@@ -497,10 +507,10 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 	PredictedResidentBytes = 0;
 	PoolRemap.Reset();
 	{
-		const uint64 ResPx = uint64(GetResolution()) * uint64(GetResolution());
+		const FIntPoint GraphExtent = GetExtent();
+		const uint64 GraphResPx = uint64(FMath::Max(1, GraphExtent.X)) * uint64(FMath::Max(1, GraphExtent.Y));
 		TSet<FString> CountedPassResources;
-		int32 SharedPrimaryCount = 0;
-		int32 SharedSecondaryCount = 0;
+		TMap<FIntPoint, TPair<int32, int32>> SharedStagingByExtent;
 		auto FormatBpp = [](const FString& Token) -> uint64 {
 			if (Token == TEXT("rgba32float")) return 16;
 			if (Token == TEXT("rgba16float")) return 8;
@@ -509,13 +519,14 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 		for (const auto& Pair : PlanNodes)
 		{
 			const FExecutionPlanNode& P = Pair.Value;
+			const uint64 NodePx = uint64(P.Width) * uint64(P.Height);
 			for (const FString& Semantic : P.Outputs)
 			{
 				const TMap<FString, FString>& AllocatedFormats = P.StorageFormats;
 				const FString* AllocatedFormat = AllocatedFormats.Find(Semantic);
-				PredictedResidentBytes += ResPx * FormatBpp(AllocatedFormat ? *AllocatedFormat : P.Format);
+				PredictedResidentBytes += NodePx * FormatBpp(AllocatedFormat ? *AllocatedFormat : P.Format);
 			}
-			if (P.bDither8Bit) PredictedResidentBytes += ResPx * 4;
+			if (P.bDither8Bit) PredictedResidentBytes += GraphResPx * 4;
 			if (P.bClearPassOutputs)
 			{
 				for (const auto& Resource : P.PassResources)
@@ -529,11 +540,16 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 			}
 			else if (P.UsesStaging())
 			{
-				SharedPrimaryCount = FMath::Max(SharedPrimaryCount, P.Passes > 1 ? 2 : 1);
-				SharedSecondaryCount = FMath::Max(SharedSecondaryCount, P.Outputs.Num() - 1);
+				TPair<int32, int32>& Counts = SharedStagingByExtent.FindOrAdd(FIntPoint((int32)P.Width, (int32)P.Height));
+				Counts.Key = FMath::Max(Counts.Key, P.Passes > 1 ? 2 : 1);
+				Counts.Value = FMath::Max(Counts.Value, P.Outputs.Num() - 1);
 			}
 		}
-		PredictedResidentBytes += uint64(SharedPrimaryCount + SharedSecondaryCount) * ResPx * 16;
+		for (const auto& Pair : SharedStagingByExtent)
+		{
+			const uint64 ExtentPx = uint64(Pair.Key.X) * uint64(Pair.Key.Y);
+			PredictedResidentBytes += uint64(Pair.Value.Key + Pair.Value.Value) * ExtentPx * 16;
+		}
 		for (const FString& SourceKey : MipRequiredTextureKeys)
 		{
 			FString ProducerId = SourceKey;
@@ -548,15 +564,17 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 			if (SourceKey.FindChar(TEXT('.'), SemanticDot)) Semantic = SourceKey.Mid(SemanticDot + 1);
 			const FString* ProducerFormat = Producer ? (Producer->StorageFormats).Find(Semantic) : nullptr;
 			const uint64 Bpp = FormatBpp(ProducerFormat ? *ProducerFormat : (Producer ? Producer->ComputeFormat : TEXT("rgba16float")));
-			uint32 Side = GetResolution();
-			while (Side > 1)
+			uint32 MipW = Producer ? Producer->Width : (uint32)FMath::Max(1, GraphExtent.X);
+			uint32 MipH = Producer ? Producer->Height : (uint32)FMath::Max(1, GraphExtent.Y);
+			while (MipW > 1 || MipH > 1)
 			{
-				Side = FMath::Max(Side / 2u, 1u);
-				PredictedResidentBytes += uint64(Side) * uint64(Side) * Bpp;
+				MipW = FMath::Max(MipW / 2u, 1u);
+				MipH = FMath::Max(MipH / 2u, 1u);
+				PredictedResidentBytes += uint64(MipW) * uint64(MipH) * Bpp;
 			}
 		}
 
-		auto ParseBounded = [](const TSharedPtr<FJsonObject>& Obj, FBoundedPlan& Out) {
+		auto ParseBounded = [GraphExtent](const TSharedPtr<FJsonObject>& Obj, FBoundedPlan& Out) {
 			if (!Obj.IsValid()) return;
 			const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
 			if (Obj->TryGetArrayField(TEXT("order"), Arr))
@@ -569,8 +587,16 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 				{
 					const TSharedPtr<FJsonObject> Slot = V->AsObject();
 					if (!Slot.IsValid()) continue;
-					Out.Pool.Emplace(Slot->GetStringField(TEXT("format")),
-						Slot->GetBoolField(TEXT("mipped")));
+					FBoundedPoolSlot Spec;
+					Spec.Format = Slot->GetStringField(TEXT("format"));
+					double W = (double)FMath::Max(1, GraphExtent.X);
+					double H = (double)FMath::Max(1, GraphExtent.Y);
+					Slot->TryGetNumberField(TEXT("width"), W);
+					Slot->TryGetNumberField(TEXT("height"), H);
+					Spec.Width = FMath::Max(1u, (uint32)W);
+					Spec.Height = FMath::Max(1u, (uint32)H);
+					Spec.bMipped = Slot->GetBoolField(TEXT("mipped"));
+					Out.Pool.Add(MoveTemp(Spec));
 				}
 			}
 			const TSharedPtr<FJsonObject>* AssignObj = nullptr;
@@ -621,6 +647,14 @@ uint32 FAqueductGraphExecutor::GetResolution() const
 {
 	if (!Graph) return 0;
 	return aqueduct_graph_resolution(Graph);
+}
+
+FIntPoint FAqueductGraphExecutor::GetExtent() const
+{
+	if (!Graph) return FIntPoint::ZeroValue;
+	return FIntPoint(
+		static_cast<int32>(aqueduct_graph_resolution_width(Graph)),
+		static_cast<int32>(aqueduct_graph_resolution_height(Graph)));
 }
 
 int32 FAqueductGraphExecutor::GetNormalFormat() const
@@ -805,11 +839,12 @@ bool FAqueductGraphExecutor::ShouldEngageBounded() const
 }
 
 void FAqueductGraphExecutor::CreateMippedPoolSlots(
-	const FBoundedPlan& Plan, const TCHAR* Prefix, uint32 Resolution)
+	const FBoundedPlan& Plan, const TCHAR* Prefix)
 {
 	for (int32 Slot = 0; Slot < Plan.Pool.Num(); Slot++)
 	{
-		if (!Plan.Pool[Slot].Value)
+		const FBoundedPoolSlot& Spec = Plan.Pool[Slot];
+		if (!Spec.bMipped)
 		{
 			continue; // plain slots materialize lazily
 		}
@@ -821,21 +856,22 @@ void FAqueductGraphExecutor::CreateMippedPoolSlots(
 		// UE computes rgba8unorm nodes in rgba16float (narrow formats
 		// widen; only delivered outputs quantize), so mipped slots for that
 		// class must be created wide or the base-level mip copy mismatches.
-		const FString FormatToken = Plan.Pool[Slot].Key == TEXT("rgba8unorm")
+		const FString FormatToken = Spec.Format == TEXT("rgba8unorm")
 			? TEXT("rgba16float")
-			: Plan.Pool[Slot].Key;
+			: Spec.Format;
 		const EPixelFormat PixelFormat = AqueductFormatToPixelFormat(FormatToken);
-		const uint32 NumMips = FMath::FloorLog2(Resolution) + 1;
+		const uint32 NumMips = FMath::FloorLog2(FMath::Max(Spec.Width, Spec.Height)) + 1;
 		const FRHITextureCreateDesc Desc =
 			FRHITextureCreateDesc::Create2D(TEXT("AqueductPool"))
-			.SetExtent(Resolution, Resolution)
+			.SetExtent(Spec.Width, Spec.Height)
 			.SetFormat(PixelFormat)
 			.SetNumMips(NumMips)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
 		FAqueductTexture Entry;
 		Entry.Texture = RHICreateTexture(Desc);
-		Entry.Resolution = Resolution;
+		Entry.Width = Spec.Width;
+		Entry.Height = Spec.Height;
 		Entry.FormatStr = FormatToken;
 		NodeTextures.Add(Key, MoveTemp(Entry));
 	}
@@ -847,8 +883,8 @@ FTextureRHIRef FAqueductGraphExecutor::GetOrCreateNodeTexture(
 	const FString& Key = ResolvePoolKey(NodeId);
 	FAqueductTexture* Existing = NodeTextures.Find(Key);
 	const uint32 RequiredMips = bMipmapped ? FMath::FloorLog2(FMath::Max(Width, Height)) + 1 : 1;
-	if (Existing && Existing->Resolution == Width && Existing->FormatStr == Format &&
-		Existing->Texture.IsValid() && Existing->Texture->GetSizeY() == Height &&
+	if (Existing && Existing->Width == Width && Existing->Height == Height && Existing->FormatStr == Format &&
+		Existing->Texture.IsValid() && Existing->Texture->GetSizeX() == Width && Existing->Texture->GetSizeY() == Height &&
 		Existing->Texture->GetNumMips() >= RequiredMips)
 	{
 		return Existing->Texture;
@@ -869,7 +905,8 @@ FTextureRHIRef FAqueductGraphExecutor::GetOrCreateNodeTexture(
 	FAqueductTexture Entry;
 	Entry.Texture = Texture;
 	Entry.FormatStr = Format;
-	Entry.Resolution = Width;
+	Entry.Width = Width;
+	Entry.Height = Height;
 	NodeTextures.Add(Key, MoveTemp(Entry));
 
 	return Texture;

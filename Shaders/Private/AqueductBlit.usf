@@ -27,7 +27,32 @@ void BlitCS(uint3 DTid : SV_DispatchThreadID)
     OutputTexture.GetDimensions(Dims.x, Dims.y);
     if (DTid.x >= Dims.x || DTid.y >= Dims.y) return;
 
-    float4 Color = InputTexture.Load(int3(DTid.xy, 0));
+    uint2 SrcDims;
+    InputTexture.GetDimensions(SrcDims.x, SrcDims.y);
+    float4 Color;
+    if (SrcDims.x == Dims.x && SrcDims.y == Dims.y)
+    {
+        Color = InputTexture.Load(int3(DTid.xy, 0));
+    }
+    else if (SrcDims.x == 1u && SrcDims.y == 1u)
+    {
+        Color = InputTexture.Load(int3(0, 0, 0));
+    }
+    else
+    {
+        float2 UV = (float2(DTid.xy) + 0.5) / float2(Dims);
+        float2 Pos = UV * float2(SrcDims) - 0.5;
+        int2 P0 = int2(floor(Pos));
+        float2 F = Pos - float2(P0);
+        int2 S = int2(SrcDims);
+        int2 C0 = ((P0 % S) + S) % S;
+        int2 C1 = (C0 + 1) % S;
+        float4 T00 = InputTexture.Load(int3(C0.x, C0.y, 0));
+        float4 T10 = InputTexture.Load(int3(C1.x, C0.y, 0));
+        float4 T01 = InputTexture.Load(int3(C0.x, C1.y, 0));
+        float4 T11 = InputTexture.Load(int3(C1.x, C1.y, 0));
+        Color = lerp(lerp(T00, T10, F.x), lerp(T01, T11, F.x), F.y);
+    }
     if (bReplicateR != 0)
     {
         Color = float4(Color.r, Color.r, Color.r, 1.0);

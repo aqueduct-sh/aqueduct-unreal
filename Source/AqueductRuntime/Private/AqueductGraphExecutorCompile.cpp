@@ -139,8 +139,8 @@ bool FAqueductGraphExecutor::LoadGraphIncremental(const FString& GraphToml)
 	// PRE-reload pixels (stale image downstream of any r32float source —
 	// e.g. cell noises — even though the source itself re-dispatched).
 
-	UE_LOG(LogAqueduct, Log, TEXT("Graph loaded incrementally: %d nodes, resolution %d"),
-		aqueduct_graph_node_count(Graph), aqueduct_graph_resolution(Graph));
+	UE_LOG(LogAqueduct, Log, TEXT("Graph loaded incrementally: %d nodes, resolution %ux%u"),
+		aqueduct_graph_node_count(Graph), aqueduct_graph_resolution_width(Graph), aqueduct_graph_resolution_height(Graph));
 	RefreshNodeSignatures();
 	return LoadExecutionPlan();
 }

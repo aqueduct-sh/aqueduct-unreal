@@ -75,7 +75,7 @@ struct FAqueductVramSnapshot
 {
 	uint32 Version = 1;
 	FString Backend = TEXT("unreal");
-	uint32 Resolution = 0;
+	FIntPoint Resolution = FIntPoint::ZeroValue;
 	uint64 CurrentBytes = 0;
 	uint64 PeakBytes = 0;
 	uint64 TextureBytes = 0;
@@ -94,7 +94,8 @@ struct FAqueductTexture
 {
 	FTextureRHIRef Texture;
 	FString FormatStr; // e.g. "rgba16float"
-	uint32 Resolution = 0;
+	uint32 Width = 0;
+	uint32 Height = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -278,8 +279,9 @@ public:
 		const FCompiledGraph* GetCompiledGraph() const { return CompiledGraph.IsValid() ? CompiledGraph.Get() : nullptr; }
 	FCompiledGraph* GetCompiledGraph() { return CompiledGraph.IsValid() ? CompiledGraph.Get() : nullptr; }
 
-	/** Get the graph resolution. */
+	/** Get the graph resolution (long edge) and full extent [W, H]. */
 	uint32 GetResolution() const;
+	FIntPoint GetExtent() const;
 
 	/** Get the graph's declared normal-map format: 0 = OpenGL (Y-up),
 	 *  1 = DirectX (Y-down). Valid after LoadGraph. */
@@ -420,6 +422,9 @@ private:
 	struct FExecutionPlanNode
 	{
 		FString Kind;
+		uint32 Width = 1;
+		uint32 Height = 1;
+		bool bIsConstant = false;
 		FString Format;        // resolved output format token
 		FString ComputeFormat; // compute-texture format (narrow formats compute wide)
 		TMap<FString, FString> Formats;        // semantic -> destination format
@@ -457,10 +462,18 @@ private:
 
 	/** One bounded plan: memory-aware order, pool specs, key->slot
 	 *  assignment, and per-step free lists. */
+	struct FBoundedPoolSlot
+	{
+		FString Format;
+		uint32 Width = 1;
+		uint32 Height = 1;
+		bool bMipped = false;
+	};
+
 	struct FBoundedPlan
 	{
 		TArray<FString> Order;
-		TArray<TPair<FString, bool>> Pool; // (format token, mipped)
+		TArray<FBoundedPoolSlot> Pool;
 		TMap<FString, int32> Assign;       // logical key -> pool slot
 		TArray<TArray<FString>> FreeAfter; // keys dead after each step
 		bool IsValid() const { return Order.Num() > 0; }
@@ -486,7 +499,7 @@ private:
 	bool ShouldEngageBounded() const;
 	/** Pre-create the mip-chained pool slots of a bounded plan (plain slots
 	 *  materialize lazily through GetOrCreateNodeTexture). */
-	void CreateMippedPoolSlots(const FBoundedPlan& Plan, const TCHAR* Prefix, uint32 Resolution);
+	void CreateMippedPoolSlots(const FBoundedPlan& Plan, const TCHAR* Prefix);
 
 	/** Fetch and parse the execution plan for the loaded graph. Called after
 	 *  every (re)parse; everything downstream reads the plan, never the graph. */
@@ -511,28 +524,24 @@ private:
 	TMap<FString, TPair<FTextureRHIRef, FShaderResourceViewRHIRef>> DefaultColorSRVs;
 
 	/**
-	 * Get or lazily create the default-color texture + SRV for a color.
-	 * Non-zero colors are Resolution-sized (shaders Load() at pixel
-	 * coordinates); the zero color stays 1x1.
+	 * Get or lazily create the 1x1 default-color texture + SRV for a color.
+	 * Under AqTexture v2, all unconnected defaults are 1x1 (AQ_TEX_CONSTANT).
 	 */
-	FShaderResourceViewRHIRef GetDefaultColorSRV(FRHICommandListImmediate& RHICmdList, const FLinearColor& Color, uint32 Resolution);
+	FShaderResourceViewRHIRef GetDefaultColorSRV(FRHICommandListImmediate& RHICmdList, const FLinearColor& Color);
 
 	/** Dispatch dithered float16→rgba8 conversion. */
 	void DispatchDitherConversion(
 		FRHICommandListImmediate& RHICmdList,
 		const FString& SourceKey,
-		const FString& DestKey,
-		uint32 Resolution);
+		const FString& DestKey);
 
 	/** Regenerate the lower levels of an output's canonical in-place pyramid. */
 	void GenerateMipmapsInPlace(
 		FRHICommandListImmediate& RHICmdList,
-		const FTextureRHIRef& Texture,
-		uint32 Resolution) const;
+		const FTextureRHIRef& Texture) const;
 	void GenerateRequiredMipmapsForNode(
 		FRHICommandListImmediate& RHICmdList,
-		const FString& NodeId,
-		uint32 Resolution) const;
+		const FString& NodeId) const;
 
 	// Blue noise texture for dithered rgba8 conversion (64x64 RGBA8)
 	FTextureRHIRef BlueNoiseTexture;
@@ -595,40 +604,35 @@ private:
 		FRHICommandListImmediate& RHICmdList,
 		const FString& NodeId,
 		const FNodeShaderData& ShaderData,
-		uint32 Resolution,
 		uint32 PassIndex = 0
 	);
 	FNodeDispatchSize ResolveNodeDispatchSize(
 		const FString& NodeId,
-		uint32 PassIndex,
-		uint32 Resolution
+		uint32 PassIndex
 	) const;
 
 	/** Dispatch a multi-pass node with ping-pong buffers. */
 	void DispatchMultiPassNode(
 		FRHICommandListImmediate& RHICmdList,
 		const FString& NodeId,
-		const FNodeShaderData& ShaderData,
-		uint32 Resolution
+		const FNodeShaderData& ShaderData
 	);
 
 	/** Dispatch using the static test shader (fallback). */
 	void DispatchTestNode(
 		FRHICommandListImmediate& RHICmdList,
-		const FString& NodeId,
-		uint32 Resolution
+		const FString& NodeId
 	);
 
 	/** Dispatch a compute-shader blit that reads any-format source via texture Load
 	 *  and writes to a UAV, letting the hardware convert on write. Used to go from
 	 *  rgba32float multi-pass ping/pong buffers to the node's declared output format
-	 *  (rgba16f, r32f, rgba8unorm). Mirrors the wgpu engine's
-	 *  dispatch_multipass_format_convert. */
+	 *  (rgba16f, r32f, rgba8unorm) and to materialize constant/smaller outputs at
+	 *  graph delivery extent. */
 	void DispatchFormatConvert(
 		FRHICommandListImmediate& RHICmdList,
 		FTextureRHIRef SrcTexture,
 		FTextureRHIRef DstTexture,
-		uint32 Resolution,
 		bool bClampOutput) const;
 
 	/** Remove NodeShaders/NodeTextures entries for nodes not in ValidNodeIds. */

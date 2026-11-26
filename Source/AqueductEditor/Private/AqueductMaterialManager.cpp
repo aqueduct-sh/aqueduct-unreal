@@ -789,7 +789,7 @@ bool FAqueductMaterialManager::ReloadGraphFromFile(const FString& GraphFilePath)
 	// are still valid destinations and nothing below needs to wait.
 	TSharedPtr<UE::Aqueduct::FAqueductGraphExecutor> Executor = FindExecutor(FullPath);
 	const bool bHadExecutor = Executor.IsValid();
-	const uint32 PrevResolution = Executor.IsValid() ? Executor->GetResolution() : 0;
+	const FIntPoint PrevExtent = Executor.IsValid() ? Executor->GetExtent() : FIntPoint::ZeroValue;
 
 	// NOTE: GetOrCreateMIC/GetOrCreateExecutor mutate GraphStates — never hold
 	// an FGraphState reference across calls to them.
@@ -879,7 +879,7 @@ bool FAqueductMaterialManager::ReloadGraphFromFile(const FString& GraphFilePath)
 
 	// Did this edit change structure (resolution or the output set)? Computed
 	// CPU-side from the parsed graph — no GPU involvement.
-	bool bStructureChanged = !bHadExecutor || Executor->GetResolution() != PrevResolution;
+	bool bStructureChanged = !bHadExecutor || Executor->GetExtent() != PrevExtent;
 	const TMap<FString, FString> NewOutputHashes = Executor->GetOutputContentHashes();
 	if (!bStructureChanged)
 	{
@@ -1248,7 +1248,7 @@ static UTexture2D* GetOrCreateDefaultTexture(
 	}
 	}
 
-	AqueductTexture::InitFromPixels(Tex, Size, Kind, /*bDynamicWritable=*/false, Pixels.GetData());
+	AqueductTexture::InitFromPixels(Tex, Size, Size, Kind, /*bDynamicWritable=*/false, Pixels.GetData());
 	FAssetRegistryModule::AssetCreated(Tex);
 	Pkg->MarkPackageDirty();
 	SaveAssetPackage(Tex);
@@ -1968,22 +1968,26 @@ FAqueductMaterialManager::BuildDeliverySet(UE::Aqueduct::FAqueductGraphExecutor*
 	const TMap<FString, FString> OutputHashes = Executor->GetOutputContentHashes();
 
 	bool bAnyOrm = false;
-	uint32 OrmResolution = 0;
+	uint32 OrmWidth = 0;
+	uint32 OrmHeight = 0;
 	bool bAnyAniso = false;
-	uint32 AnisoResolution = 0;
+	uint32 AnisoWidth = 0;
+	uint32 AnisoHeight = 0;
 	for (const auto& Pair : Outputs)
 	{
 		if (!Pair.Value.IsValid()) continue;
 		if (IsOrmComponentOutput(Pair.Key))
 		{
 			bAnyOrm = true;
-			OrmResolution = Pair.Value->GetSizeX();
+			OrmWidth = Pair.Value->GetSizeX();
+			OrmHeight = Pair.Value->GetSizeY();
 			continue;
 		}
 		if (IsAnisotropyComponentOutput(Pair.Key))
 		{
 			bAnyAniso = true;
-			AnisoResolution = Pair.Value->GetSizeX();
+			AnisoWidth = Pair.Value->GetSizeX();
+			AnisoHeight = Pair.Value->GetSizeY();
 			continue;
 		}
 		FDeliveryDesc& D = Deliveries.AddDefaulted_GetRef();
@@ -1991,7 +1995,8 @@ FAqueductMaterialManager::BuildDeliverySet(UE::Aqueduct::FAqueductGraphExecutor*
 		D.Kind = ClassifyOutput(Pair.Key, Pair.Value->GetFormat());
 		D.OutputNames.Add(Pair.Key);
 		D.CombinedHash = DeliveryHashFor(Pair.Key, OutputHashes);
-		D.Resolution = Pair.Value->GetSizeX();
+		D.Width = Pair.Value->GetSizeX();
+		D.Height = Pair.Value->GetSizeY();
 	}
 
 	if (bAnyOrm)
@@ -2005,7 +2010,8 @@ FAqueductMaterialManager::BuildDeliverySet(UE::Aqueduct::FAqueductGraphExecutor*
 			if (Outputs.Contains(Components[i])) D.OutputNames.Add(Components[i]);
 		}
 		D.CombinedHash = DeliveryHashFor(OrmDeliveryName(), OutputHashes);
-		D.Resolution = OrmResolution;
+		D.Width = OrmWidth;
+		D.Height = OrmHeight;
 	}
 
 	if (bAnyAniso)
@@ -2019,7 +2025,8 @@ FAqueductMaterialManager::BuildDeliverySet(UE::Aqueduct::FAqueductGraphExecutor*
 			if (Outputs.Contains(Components[i])) D.OutputNames.Add(Components[i]);
 		}
 		D.CombinedHash = DeliveryHashFor(AnisotropyDeliveryName(), OutputHashes);
-		D.Resolution = AnisoResolution;
+		D.Width = AnisoWidth;
+		D.Height = AnisoHeight;
 	}
 
 	return Deliveries;
@@ -2072,7 +2079,7 @@ void FAqueductMaterialManager::EnsureOutputTextureAssets(
 			// never touch it — the session's pixels reach materials through
 			// the writer's delivery textures, and the bake re-initializes
 			// the Source at the graph's then-current resolution.
-			AqueductTexture::InitFromPixels(Tex, Delivery.Resolution, Delivery.Kind, bAnimated, nullptr);
+			AqueductTexture::InitFromPixels(Tex, Delivery.Width, Delivery.Height, Delivery.Kind, bAnimated, nullptr);
 			AqueductTexture::GetUserData(Tex, /*bCreate=*/true)->OutputName = Delivery.Name;
 			NewlyCreated.Add(Tex);
 		}
@@ -2088,7 +2095,7 @@ void FAqueductMaterialManager::EnsureOutputTextureAssets(
 				// generated texture through its current delivery kind; the live copy
 				// below immediately supplies the new pixels.
 				AqueductTexture::InitFromPixels(
-					Tex, Delivery.Resolution, Delivery.Kind, bAnimated, nullptr);
+					Tex, Delivery.Width, Delivery.Height, Delivery.Kind, bAnimated, nullptr);
 				if (UAqueductTextureUserData* Meta =
 					AqueductTexture::GetUserData(Tex, /*bCreate=*/true))
 				{
@@ -2258,7 +2265,7 @@ void FAqueductMaterialManager::CopyOutputsToTextures(
 		// Install/maintain the uncompressed live-texture resource on the asset
 		// so EVERY surface samples live: the reference (viewport + material
 		// preview) and GetResource()->TextureRHI (texture editor + thumbnails).
-		EnsureLiveResource(*State, TexPair.Key, TexPair.Value, T.Kind, SizeSrc->GetSizeX());
+		EnsureLiveResource(*State, TexPair.Key, TexPair.Value, T.Kind, SizeSrc->GetSizeX(), SizeSrc->GetSizeY());
 
 		// Pin the asset resource's RHI texture NOW (game thread): the render
 		// command must never dereference a raw FTextureResource* that the engine
@@ -2286,10 +2293,10 @@ void FAqueductMaterialManager::CopyOutputsToTextures(
 
 void FAqueductMaterialManager::EnsureLiveResource(
 	FGraphState& State, const FString& DeliveryName, UTexture2D* Tex,
-	AqueductTextureWriter::EAqueductMapKind Kind, uint32 Size)
+	AqueductTextureWriter::EAqueductMapKind Kind, uint32 Width, uint32 Height)
 {
 	AqueductTextureWriter::EnsureLiveDeliveryResource(
-		Tex, Kind, Size, State.LiveResources.FindOrAdd(DeliveryName));
+		Tex, Kind, Width, Height, State.LiveResources.FindOrAdd(DeliveryName));
 }
 
 void FAqueductMaterialManager::RevertLiveResources(FGraphState& State)

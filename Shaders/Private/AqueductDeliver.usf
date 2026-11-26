@@ -166,9 +166,14 @@ uint2 OutDims;     // mip dims being written (output may be a larger scratch:
 void DownsampleCS(uint3 DTid : SV_DispatchThreadID)
 {
     if (DTid.x >= OutDims.x || DTid.y >= OutDims.y) return;
+    uint2 SrcDims;
+    SrcMip.GetDimensions(SrcDims.x, SrcDims.y);
+    int2 MaxSrc = int2(SrcDims) - 1;
     int2 S = int2(DTid.xy) * 2;
-    float4 V = (SrcMip.Load(int3(S, 0)) + SrcMip.Load(int3(S + int2(1, 0), 0)) +
-                SrcMip.Load(int3(S + int2(0, 1), 0)) + SrcMip.Load(int3(S + int2(1, 1), 0))) * 0.25;
+    float4 V = (SrcMip.Load(int3(min(S, MaxSrc), 0)) +
+                SrcMip.Load(int3(min(S + int2(1, 0), MaxSrc), 0)) +
+                SrcMip.Load(int3(min(S + int2(0, 1), MaxSrc), 0)) +
+                SrcMip.Load(int3(min(S + int2(1, 1), MaxSrc), 0))) * 0.25;
     OutPacked[DTid.xy] = QuantizeCore4(V, QuantSteps);
 }
 
@@ -184,6 +189,7 @@ Texture2D<float4> BlurSrcPacked;
 Texture2D<float4> BlurSrcSigned;
 RWTexture2D<float4> BlurOutSigned;
 uint2 BlurDims;
+uint2 BlurSrcDims;
 
 // GenerateTopMip kernel: 7 centered taps, exp(-x^2/7), normalized.
 static const float AqueductGaussW[7] = {
@@ -231,8 +237,8 @@ static const float AqueductGaussDownW[6] = {
 void CompositeChainDownCS(uint3 DTid : SV_DispatchThreadID)
 {
     if (DTid.x >= BlurDims.x || DTid.y >= BlurDims.y) return;
-    uint SrcW = BlurDims.x * 2;
-    uint SrcH = BlurDims.y * 2;
+    uint SrcW = BlurSrcDims.x;
+    uint SrcH = BlurSrcDims.y;
     float4 Acc = float4(0.0f, 0.0f, 0.0f, 0.0f);
     for (int ky = 0; ky < 6; ++ky)
     {
@@ -303,9 +309,14 @@ void CompositeOrmRoughnessCS(uint3 DTid : SV_DispatchThreadID)
 void DownsampleGrayCS(uint3 DTid : SV_DispatchThreadID)
 {
     if (DTid.x >= OutDims.x || DTid.y >= OutDims.y) return;
+    uint2 SrcDims;
+    SrcMipGray.GetDimensions(SrcDims.x, SrcDims.y);
+    int2 MaxSrc = int2(SrcDims) - 1;
     int2 S = int2(DTid.xy) * 2;
-    float V = (SrcMipGray.Load(int3(S, 0)) + SrcMipGray.Load(int3(S + int2(1, 0), 0)) +
-               SrcMipGray.Load(int3(S + int2(0, 1), 0)) + SrcMipGray.Load(int3(S + int2(1, 1), 0))) * 0.25;
+    float V = (SrcMipGray.Load(int3(min(S, MaxSrc), 0)) +
+               SrcMipGray.Load(int3(min(S + int2(1, 0), MaxSrc), 0)) +
+               SrcMipGray.Load(int3(min(S + int2(0, 1), MaxSrc), 0)) +
+               SrcMipGray.Load(int3(min(S + int2(1, 1), MaxSrc), 0))) * 0.25;
     OutPackedGray[DTid.xy] = QuantizeCore(V, 255.0);
 }
 

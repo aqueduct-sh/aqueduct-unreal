@@ -118,7 +118,7 @@ void ApplyDeliverySettings(UTexture2D* Texture, EAqueductMapKind Kind, bool bDyn
 	Texture->NeverStream = bDynamicWritable;
 }
 
-uint8* BeginWritePixels(UTexture2D* Texture, int32 InSize, EAqueductMapKind Kind, bool bDynamicWritable)
+uint8* BeginWritePixels(UTexture2D* Texture, int32 InWidth, int32 InHeight, EAqueductMapKind Kind, bool bDynamicWritable)
 {
 	check(IsInGameThread());
 
@@ -126,7 +126,7 @@ uint8* BeginWritePixels(UTexture2D* Texture, int32 InSize, EAqueductMapKind Kind
 
 	// Allocate uninitialized source storage; the caller fills it (typically
 	// from a worker thread) before EndWritePixels.
-	Texture->Source.Init(InSize, InSize, /*NewNumSlices=*/1, /*NewNumMips=*/1,
+	Texture->Source.Init(InWidth, InHeight, /*NewNumSlices=*/1, /*NewNumMips=*/1,
 		SourceFormatForKind(Kind), nullptr);
 
 	ApplyDeliverySettings(Texture, Kind, bDynamicWritable);
@@ -147,13 +147,14 @@ void EndWritePixels(UTexture2D* Texture)
 
 void InitFromPixels(
 	UTexture2D* Texture,
-	int32 InSize,
+	int32 InWidth,
+	int32 InHeight,
 	EAqueductMapKind Kind,
 	bool bDynamicWritable,
 	const uint8* PixelData)
 {
-	uint8* Dst = BeginWritePixels(Texture, InSize, Kind, bDynamicWritable);
-	const int64 Bytes = (int64)InSize * InSize * BytesPerPixel(SourceFormatForKind(Kind));
+	uint8* Dst = BeginWritePixels(Texture, InWidth, InHeight, Kind, bDynamicWritable);
+	const int64 Bytes = (int64)InWidth * InHeight * BytesPerPixel(SourceFormatForKind(Kind));
 	if (Dst && PixelData)
 	{
 		FMemory::Memcpy(Dst, PixelData, Bytes);

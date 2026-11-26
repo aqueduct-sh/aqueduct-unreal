@@ -100,7 +100,8 @@ namespace AqueductTexture
 	 */
 	AQUEDUCTRUNTIME_API uint8* BeginWritePixels(
 		UTexture2D* Texture,
-		int32 InSize,
+		int32 InWidth,
+		int32 InHeight,
 		AqueductTextureWriter::EAqueductMapKind Kind,
 		bool bDynamicWritable);
 
@@ -110,7 +111,8 @@ namespace AqueductTexture
 	 *  Game thread only; for blocking/unattended paths and zero-fills. */
 	AQUEDUCTRUNTIME_API void InitFromPixels(
 		UTexture2D* Texture,
-		int32 InSize,
+		int32 InWidth,
+		int32 InHeight,
 		AqueductTextureWriter::EAqueductMapKind Kind,
 		bool bDynamicWritable,
 		const uint8* PixelData);

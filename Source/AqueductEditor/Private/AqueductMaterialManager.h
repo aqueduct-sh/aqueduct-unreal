@@ -237,7 +237,7 @@ private:
 	 *  thumbnails) — shows the live pixels. No-op if already installed at the
 	 *  right size, or while the engine is still async-building the asset. */
 	void EnsureLiveResource(FGraphState& State, const FString& DeliveryName,
-		UTexture2D* Texture, AqueductTextureWriter::EAqueductMapKind Kind, uint32 Size);
+		UTexture2D* Texture, AqueductTextureWriter::EAqueductMapKind Kind, uint32 Width, uint32 Height);
 
 	/** Revert every session texture to its normal engine-built (BC) resource —
 	 *  used when a session ends so assets never linger on an override. */
@@ -370,7 +370,8 @@ private:
 		AqueductTextureWriter::EAqueductMapKind Kind;
 		TArray<FString> OutputNames;                        // contributing graph outputs
 		FString CombinedHash;                               // per-delivery content hash
-		uint32 Resolution = 0;
+		uint32 Width = 0;
+		uint32 Height = 0;
 	};
 
 	/** Group executor outputs into deliveries (with combined closure hashes). */
@@ -387,7 +388,8 @@ private:
 		FString CombinedHash;
 		EPixelFormat ReadbackPF;          // packed format (PackedPixelFormat(Kind))
 		TSharedPtr<FRHIGPUTextureReadback> Readback;
-		uint32 Resolution = 0;
+		uint32 Width = 0;
+		uint32 Height = 0;
 		const void* MappedRows = nullptr; // staging memory (render-thread Lock)
 		int32 RowPitchInPixels = 0;
 	};

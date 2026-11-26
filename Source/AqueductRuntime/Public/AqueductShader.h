@@ -270,6 +270,7 @@ public:
 		SHADER_PARAMETER_SRV(Texture2D<float4>, BlurSrcSigned)
 		SHADER_PARAMETER_UAV(RWTexture2D<float4>, BlurOutSigned)
 		SHADER_PARAMETER(FUintVector2, BlurDims)
+		SHADER_PARAMETER(FUintVector2, BlurSrcDims)
 	END_SHADER_PARAMETER_STRUCT()
 
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)

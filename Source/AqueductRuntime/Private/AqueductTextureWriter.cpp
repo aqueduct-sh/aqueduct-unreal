@@ -147,13 +147,13 @@ EPixelFormat PackedPixelFormat(EAqueductMapKind Kind)
 }
 
 void EnsureLiveDeliveryResource(
-	UTexture2D* Tex, EAqueductMapKind Kind, uint32 Size, FTextureResource*& InstalledPtr)
+	UTexture2D* Tex, EAqueductMapKind Kind, uint32 SizeX, uint32 SizeY, FTextureResource*& InstalledPtr)
 {
-	if (Size == 0) return;
+	if (SizeX == 0 || SizeY == 0) return;
 	const EPixelFormat PackPF = PackedPixelFormat(Kind);
-	const uint8 Mips = (uint8)(FMath::FloorLog2(Size) + 1);
+	const uint8 Mips = (uint8)(FMath::FloorLog2(FMath::Max(SizeX, SizeY)) + 1);
 	const bool bSRGB = (Kind == EAqueductMapKind::Color);
-	AqueductLiveTexture::EnsureLiveResource(Tex, PackPF, Size, Mips, bSRGB, InstalledPtr);
+	AqueductLiveTexture::EnsureLiveResource(Tex, PackPF, SizeX, SizeY, Mips, bSRGB, InstalledPtr);
 }
 
 /**
@@ -209,13 +209,14 @@ static void LandScratchInMip(
 	FRHICommandListImmediate& RHICmdList,
 	const FTextureRHIRef& Staging,
 	const FTextureRHIRef& Dest,
-	uint32 MipSize,
+	uint32 MipW,
+	uint32 MipH,
 	uint8 DestMip)
 {
 	RHICmdList.Transition(FRHITransitionInfo(Staging, ERHIAccess::UAVCompute, ERHIAccess::CopySrc));
 	RHICmdList.Transition(FRHITransitionInfo(Dest, ERHIAccess::SRVCompute, ERHIAccess::CopyDest));
 	FRHICopyTextureInfo CI;
-	CI.Size = FIntVector(MipSize, MipSize, 1);
+	CI.Size = FIntVector(MipW, MipH, 1);
 	CI.DestMipIndex = DestMip;
 	RHICmdList.CopyTexture(Staging, Dest, CI);
 	RHICmdList.Transition(FRHITransitionInfo(Staging, ERHIAccess::CopySrc, ERHIAccess::UAVCompute));
@@ -239,8 +240,9 @@ static FTextureRHIRef RunDeliveryChainRT(
 		Primary = Target.AnisoSrc[0].IsValid() ? Target.AnisoSrc[0] : Target.AnisoSrc[1];
 	}
 	if (!Primary.IsValid()) return nullptr;
-	const uint32 Size = Primary->GetSizeX();
-	const uint8 MipCount = (uint8)(FMath::FloorLog2(Size) + 1);
+	const uint32 Width = Primary->GetSizeX();
+	const uint32 Height = Primary->GetSizeY();
+	const uint8 MipCount = (uint8)(FMath::FloorLog2(FMath::Max(Width, Height)) + 1);
 
 	const EPixelFormat PackPF = PackedPixelFormat(Target.Kind);
 	const float QuantSteps = (Target.Kind == EAqueductMapKind::Normal) ? 65535.0f : 255.0f;
@@ -248,21 +250,23 @@ static FTextureRHIRef RunDeliveryChainRT(
 	// --- Scratch (re)creation -------------------------------------------------
 	if (!Scratch.Packed.IsValid()
 		|| Scratch.Packed->GetFormat() != PackPF
-		|| Scratch.Packed->GetSizeX() != Size)
+		|| Scratch.Packed->GetSizeX() != Width
+		|| Scratch.Packed->GetSizeY() != Height)
 	{
 		const FRHITextureCreateDesc Desc =
 			FRHITextureCreateDesc::Create2D(TEXT("AqueductPacked"))
-			.SetExtent(Size, Size)
+			.SetExtent(Width, Height)
 			.SetFormat(PackPF)
 			.SetNumMips(MipCount)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
 		Scratch.Packed = RHICreateTexture(Desc);
 
-		const uint32 ScratchSize = FMath::Max(1u, Size / 2);
+		const uint32 ScratchW = FMath::Max(1u, Width / 2);
+		const uint32 ScratchH = FMath::Max(1u, Height / 2);
 		const FRHITextureCreateDesc ScratchDesc =
 			FRHITextureCreateDesc::Create2D(TEXT("AqueductMipScratch"))
-			.SetExtent(ScratchSize, ScratchSize)
+			.SetExtent(ScratchW, ScratchH)
 			.SetFormat(PackPF)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
@@ -274,14 +278,16 @@ static FTextureRHIRef RunDeliveryChainRT(
 	// would swamp the variance signal.
 	const bool bComposite = Target.Kind == EAqueductMapKind::Orm
 		&& NormalPackedChain.IsValid()
-		&& NormalPackedChain->GetSizeX() == Size;
+		&& NormalPackedChain->GetSizeX() == Width
+		&& NormalPackedChain->GetSizeY() == Height;
 	if (bComposite
 		&& (!Scratch.CompositeA.IsValid()
-			|| Scratch.CompositeA->GetSizeX() != Size))
+			|| Scratch.CompositeA->GetSizeX() != Width
+			|| Scratch.CompositeA->GetSizeY() != Height))
 	{
 		const FRHITextureCreateDesc PingDesc =
 			FRHITextureCreateDesc::Create2D(TEXT("AqueductCompositePing"))
-			.SetExtent(Size, Size)
+			.SetExtent(Width, Height)
 			.SetFormat(PF_FloatRGBA)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
@@ -290,7 +296,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 
 		const FRHITextureCreateDesc TopDesc =
 			FRHITextureCreateDesc::Create2D(TEXT("AqueductCompositeTop"))
-			.SetExtent(Size, Size)
+			.SetExtent(Width, Height)
 			.SetFormat(PackPF)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
@@ -304,7 +310,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 	// bake turns into BC7, so the live image matches the cooked asset.
 	FTextureRHIRef Delivery = Target.DstTexture;
 	if (!Delivery.IsValid()) return nullptr;
-	if (Delivery->GetFormat() != PackPF || Delivery->GetSizeX() != Size)
+	if (Delivery->GetFormat() != PackPF || Delivery->GetSizeX() != Width || Delivery->GetSizeY() != Height)
 	{
 		// The live resource isn't installed yet (engine still building the
 		// asset, or a resolution change is mid-flight). Skip; the install
@@ -316,7 +322,8 @@ static FTextureRHIRef RunDeliveryChainRT(
 
 	// --- Stage 1: pack mip 0 ---------------------------------------------------
 	RHICmdList.Transition(FRHITransitionInfo(Scratch.Packed, ERHIAccess::Unknown, ERHIAccess::UAVCompute));
-	const uint32 PackGroups = FMath::DivideAndRoundUp(Size, 16u);
+	const uint32 PackGroupsX = FMath::DivideAndRoundUp(Width, 16u);
+	const uint32 PackGroupsY = FMath::DivideAndRoundUp(Height, 16u);
 
 	auto SrcSRV = [&](const FTextureRHIRef& T) -> FShaderResourceViewRHIRef
 	{
@@ -352,7 +359,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 		P.InputC = Views[2];
 		P.PresenceMask = Mask;
 		P.OutPacked = MakeMipUAV(RHICmdList, Scratch.Packed, 0);
-		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroups, PackGroups, 1));
+		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroupsX, PackGroupsY, 1));
 		break;
 	}
 	case EAqueductMapKind::Anisotropy:
@@ -386,7 +393,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 		P.DefaultAnisotropy = Target.AnisotropyDefault;
 		P.DefaultTangentDir = Target.TangentDefault;
 		P.OutPacked = MakeMipUAV(RHICmdList, Scratch.Packed, 0);
-		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroups, PackGroups, 1));
+		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroupsX, PackGroupsY, 1));
 		break;
 	}
 	case EAqueductMapKind::Normal:
@@ -398,7 +405,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 		P.bReplicateR = ShouldReplicateR(Primary->GetFormat()) ? 1 : 0;
 		P.bFlipGreen = Target.bFlipNormalGreen;
 		P.OutPacked = MakeMipUAV(RHICmdList, Scratch.Packed, 0);
-		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroups, PackGroups, 1));
+		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroupsX, PackGroupsY, 1));
 		break;
 	}
 	case EAqueductMapKind::Gray:
@@ -408,7 +415,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 		FAqueductPackGrayCS::FParameters P;
 		P.InputA = SrcSRV(Primary);
 		P.OutPackedGray = MakeMipUAV(RHICmdList, Scratch.Packed, 0);
-		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroups, PackGroups, 1));
+		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroupsX, PackGroupsY, 1));
 		break;
 	}
 	default:  // Color
@@ -419,7 +426,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 		P.InputA = SrcSRV(Primary);
 		P.bReplicateR = ShouldReplicateR(Primary->GetFormat()) ? 1 : 0;
 		P.OutPacked = MakeMipUAV(RHICmdList, Scratch.Packed, 0);
-		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroups, PackGroups, 1));
+		FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(PackGroupsX, PackGroupsY, 1));
 		break;
 	}
 	}
@@ -428,17 +435,19 @@ static FTextureRHIRef RunDeliveryChainRT(
 	// --- Stage 2: mip chain on the quantized data -------------------------------
 	for (uint8 Mip = 1; Mip < MipCount; ++Mip)
 	{
-		const uint32 MipSize = FMath::Max(1u, Size >> Mip);
-		const uint32 Groups = FMath::DivideAndRoundUp(MipSize, 16u);
+		const uint32 MipW = FMath::Max(1u, Width >> Mip);
+		const uint32 MipH = FMath::Max(1u, Height >> Mip);
+		const uint32 GroupsX = FMath::DivideAndRoundUp(MipW, 16u);
+		const uint32 GroupsY = FMath::DivideAndRoundUp(MipH, 16u);
 		if (Target.Kind == EAqueductMapKind::Gray)
 		{
 			TShaderMapRef<FAqueductDownsampleGrayCS> Shader(ShaderMap);
 			if (!ensure(Shader.IsValid())) return nullptr;
 			FAqueductDownsampleGrayCS::FParameters P;
 			P.SrcMipGray = MakeMipSRV(RHICmdList, Scratch.Packed, Mip - 1);
-			P.OutDims = FUintVector2(MipSize, MipSize);
+			P.OutDims = FUintVector2(MipW, MipH);
 			P.OutPackedGray = MakeMipUAV(RHICmdList, Scratch.MipScratch, 0);
-			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(Groups, Groups, 1));
+			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(GroupsX, GroupsY, 1));
 		}
 		else
 		{
@@ -447,11 +456,11 @@ static FTextureRHIRef RunDeliveryChainRT(
 			FAqueductDownsampleCS::FParameters P;
 			P.SrcMip = MakeMipSRV(RHICmdList, Scratch.Packed, Mip - 1);
 			P.QuantSteps = QuantSteps;
-			P.OutDims = FUintVector2(MipSize, MipSize);
+			P.OutDims = FUintVector2(MipW, MipH);
 			P.OutPacked = MakeMipUAV(RHICmdList, Scratch.MipScratch, 0);
-			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(Groups, Groups, 1));
+			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(GroupsX, GroupsY, 1));
 		}
-		LandScratchInMip(RHICmdList, Scratch.MipScratch, Scratch.Packed, MipSize, Mip);
+		LandScratchInMip(RHICmdList, Scratch.MipScratch, Scratch.Packed, MipW, MipH, Mip);
 	}
 
 	// --- Stage 2b: normal mip renormalization (cooked-build parity) -------------
@@ -461,16 +470,18 @@ static FTextureRHIRef RunDeliveryChainRT(
 	{
 		for (uint8 Mip = 1; Mip < MipCount; ++Mip)
 		{
-			const uint32 MipSize = FMath::Max(1u, Size >> Mip);
-			const uint32 Groups = FMath::DivideAndRoundUp(MipSize, 16u);
+			const uint32 MipW = FMath::Max(1u, Width >> Mip);
+			const uint32 MipH = FMath::Max(1u, Height >> Mip);
+			const uint32 GroupsX = FMath::DivideAndRoundUp(MipW, 16u);
+			const uint32 GroupsY = FMath::DivideAndRoundUp(MipH, 16u);
 			TShaderMapRef<FAqueductNormalizeNormalCS> Shader(ShaderMap);
 			if (!ensure(Shader.IsValid())) return nullptr;
 			FAqueductNormalizeNormalCS::FParameters P;
 			P.NormalizeSrc = MakeMipSRV(RHICmdList, Scratch.Packed, Mip);
 			P.NormalizeOut = MakeMipUAV(RHICmdList, Scratch.MipScratch, 0);
-			P.NormalizeDims = FUintVector2(MipSize, MipSize);
-			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(Groups, Groups, 1));
-			LandScratchInMip(RHICmdList, Scratch.MipScratch, Scratch.Packed, MipSize, Mip);
+			P.NormalizeDims = FUintVector2(MipW, MipH);
+			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(GroupsX, GroupsY, 1));
+			LandScratchInMip(RHICmdList, Scratch.MipScratch, Scratch.Packed, MipW, MipH, Mip);
 		}
 	}
 
@@ -482,15 +493,16 @@ static FTextureRHIRef RunDeliveryChainRT(
 	// build composites itself), so the delivered top stages in CompositeTop.
 	if (bComposite)
 	{
-		const uint32 TopGroups = FMath::DivideAndRoundUp(Size, 16u);
+		const uint32 TopGroupsX = FMath::DivideAndRoundUp(Width, 16u);
+		const uint32 TopGroupsY = FMath::DivideAndRoundUp(Height, 16u);
 		{
 			TShaderMapRef<FAqueductCompositeBlurHCS> Shader(ShaderMap);
 			if (!ensure(Shader.IsValid())) return nullptr;
 			FAqueductCompositeBlurHCS::FParameters P;
 			P.BlurSrcPacked = MakeMipSRV(RHICmdList, NormalPackedChain, 0);
 			P.BlurOutSigned = MakeMipUAV(RHICmdList, Scratch.CompositeA, 0);
-			P.BlurDims = FUintVector2(Size, Size);
-			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(TopGroups, TopGroups, 1));
+			P.BlurDims = FUintVector2(Width, Height);
+			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(TopGroupsX, TopGroupsY, 1));
 		}
 		RHICmdList.Transition(FRHITransitionInfo(Scratch.CompositeA, ERHIAccess::UAVCompute, ERHIAccess::SRVCompute));
 		{
@@ -499,8 +511,8 @@ static FTextureRHIRef RunDeliveryChainRT(
 			FAqueductCompositeBlurVCS::FParameters P;
 			P.BlurSrcSigned = MakeMipSRV(RHICmdList, Scratch.CompositeA, 0);
 			P.BlurOutSigned = MakeMipUAV(RHICmdList, Scratch.CompositeB, 0);
-			P.BlurDims = FUintVector2(Size, Size);
-			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(TopGroups, TopGroups, 1));
+			P.BlurDims = FUintVector2(Width, Height);
+			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(TopGroupsX, TopGroupsY, 1));
 		}
 		RHICmdList.Transition(FRHITransitionInfo(Scratch.CompositeB, ERHIAccess::UAVCompute, ERHIAccess::SRVCompute));
 		{
@@ -510,9 +522,9 @@ static FTextureRHIRef RunDeliveryChainRT(
 			P.CompositeOrmSrc = MakeMipSRV(RHICmdList, Scratch.Packed, 0);
 			P.CompositeNormalMip = MakeMipSRV(RHICmdList, Scratch.CompositeB, 0);
 			P.CompositeOrm = MakeMipUAV(RHICmdList, Scratch.CompositeTop, 0);
-			P.CompositeDims = FUintVector2(Size, Size);
+			P.CompositeDims = FUintVector2(Width, Height);
 			P.CompositePower = 1.0f;
-			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(TopGroups, TopGroups, 1));
+			FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(TopGroupsX, TopGroupsY, 1));
 		}
 		RHICmdList.Transition(FRHITransitionInfo(Scratch.CompositeTop, ERHIAccess::UAVCompute, ERHIAccess::CopySrc));
 
@@ -520,8 +532,12 @@ static FTextureRHIRef RunDeliveryChainRT(
 		FTextureRHIRef Next = Scratch.CompositeA;
 		for (uint8 Mip = 1; Mip < MipCount; ++Mip)
 		{
-			const uint32 MipSize = FMath::Max(1u, Size >> Mip);
-			const uint32 Groups = FMath::DivideAndRoundUp(MipSize, 16u);
+			const uint32 PrevW = FMath::Max(1u, Width >> (Mip - 1));
+			const uint32 PrevH = FMath::Max(1u, Height >> (Mip - 1));
+			const uint32 MipW = FMath::Max(1u, Width >> Mip);
+			const uint32 MipH = FMath::Max(1u, Height >> Mip);
+			const uint32 GroupsX = FMath::DivideAndRoundUp(MipW, 16u);
+			const uint32 GroupsY = FMath::DivideAndRoundUp(MipH, 16u);
 			RHICmdList.Transition(FRHITransitionInfo(Next, ERHIAccess::SRVCompute, ERHIAccess::UAVCompute));
 			{
 				TShaderMapRef<FAqueductCompositeChainDownCS> Shader(ShaderMap);
@@ -529,8 +545,9 @@ static FTextureRHIRef RunDeliveryChainRT(
 				FAqueductCompositeChainDownCS::FParameters P;
 				P.BlurSrcSigned = MakeMipSRV(RHICmdList, Cur, 0);
 				P.BlurOutSigned = MakeMipUAV(RHICmdList, Next, 0);
-				P.BlurDims = FUintVector2(MipSize, MipSize);
-				FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(Groups, Groups, 1));
+				P.BlurDims = FUintVector2(MipW, MipH);
+				P.BlurSrcDims = FUintVector2(PrevW, PrevH);
+				FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(GroupsX, GroupsY, 1));
 			}
 			RHICmdList.Transition(FRHITransitionInfo(Next, ERHIAccess::UAVCompute, ERHIAccess::SRVCompute));
 			{
@@ -540,11 +557,11 @@ static FTextureRHIRef RunDeliveryChainRT(
 				P.CompositeOrmSrc = MakeMipSRV(RHICmdList, Scratch.Packed, Mip);
 				P.CompositeNormalMip = MakeMipSRV(RHICmdList, Next, 0);
 				P.CompositeOrm = MakeMipUAV(RHICmdList, Scratch.MipScratch, 0);
-				P.CompositeDims = FUintVector2(MipSize, MipSize);
+				P.CompositeDims = FUintVector2(MipW, MipH);
 				P.CompositePower = 1.0f;
-				FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(Groups, Groups, 1));
+				FComputeShaderUtils::Dispatch(RHICmdList, Shader, P, FIntVector(GroupsX, GroupsY, 1));
 			}
-			LandScratchInMip(RHICmdList, Scratch.MipScratch, Scratch.Packed, MipSize, Mip);
+			LandScratchInMip(RHICmdList, Scratch.MipScratch, Scratch.Packed, MipW, MipH, Mip);
 			Swap(Cur, Next);
 		}
 		RHICmdList.Transition(FRHITransitionInfo(Scratch.CompositeA, ERHIAccess::SRVCompute, ERHIAccess::UAVCompute));
@@ -566,7 +583,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 	if (bComposite)
 	{
 		FRHICopyTextureInfo CI;
-		CI.Size = FIntVector(Size, Size, 1);
+		CI.Size = FIntVector(Width, Height, 1);
 		RHICmdList.CopyTexture(Scratch.CompositeTop, Delivery, CI);
 		RHICmdList.Transition(FRHITransitionInfo(Scratch.CompositeTop, ERHIAccess::CopySrc, ERHIAccess::UAVCompute));
 	}

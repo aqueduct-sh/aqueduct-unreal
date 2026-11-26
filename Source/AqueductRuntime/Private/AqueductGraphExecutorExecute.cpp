@@ -37,11 +37,10 @@ void FAqueductGraphExecutor::DispatchFormatConvert(
 	FRHICommandListImmediate& RHICmdList,
 	FTextureRHIRef SrcTexture,
 	FTextureRHIRef DstTexture,
-	uint32 Resolution,
 	bool bClampOutput) const
 {
 	TShaderMapRef<FAqueductBlitCS> BlitShader(GetGlobalShaderMap(GMaxRHIFeatureLevel));
-	if (!ensure(BlitShader.IsValid())) return;
+	if (!ensure(BlitShader.IsValid()) || !ensure(SrcTexture.IsValid()) || !ensure(DstTexture.IsValid())) return;
 
 	FShaderResourceViewRHIRef SrcSRV = RHICmdList.CreateShaderResourceView(
 		SrcTexture, FRHIViewDesc::CreateTextureSRV()
@@ -66,9 +65,10 @@ void FAqueductGraphExecutor::DispatchFormatConvert(
 	PassParameters.bClampOutput = bClampOutput ? 1 : 0;
 	PassParameters.bReplicateR = 0; // executor-internal converts are format moves, not display expansion
 
-	const uint32 GroupCount = FMath::DivideAndRoundUp(Resolution, (uint32)WORKGROUP_SIZE);
+	const uint32 GroupCountX = FMath::DivideAndRoundUp(DstTexture->GetSizeX(), (uint32)WORKGROUP_SIZE);
+	const uint32 GroupCountY = FMath::DivideAndRoundUp(DstTexture->GetSizeY(), (uint32)WORKGROUP_SIZE);
 	FComputeShaderUtils::Dispatch(RHICmdList, BlitShader, PassParameters,
-		FIntVector(GroupCount, GroupCount, 1));
+		FIntVector(GroupCountX, GroupCountY, 1));
 
 	RHICmdList.Transition(FRHITransitionInfo(DstTexture, ERHIAccess::UAVCompute, ERHIAccess::SRVCompute));
 }
@@ -250,7 +250,9 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 	bExecutionBlocked = false;
 	ExecutionBlockReason.Reset();
 
-	const uint32 Resolution = aqueduct_graph_resolution(Graph);
+	const FIntPoint GraphExtent = GetExtent();
+	const uint32 GraphW = FMath::Max(1u, (uint32)GraphExtent.X);
+	const uint32 GraphH = FMath::Max(1u, (uint32)GraphExtent.Y);
 	// Bounded one-shot mode:
 	// over budget, execute in the plan's memory-aware order, aim
 	// intermediate writes at the reuse pool, and release each texture the
@@ -265,7 +267,7 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 		bBounded ? 1 : 0, PredictedResidentBytes, OneShotPlan.Pool.Num());
 	if (bBounded)
 	{
-		CreateMippedPoolSlots(OneShotPlan, TEXT("_pool_"), GetResolution());
+		CreateMippedPoolSlots(OneShotPlan, TEXT("_pool_"));
 		PoolRemap.Reset();
 		for (const auto& A : OneShotPlan.Assign)
 		{
@@ -303,8 +305,8 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 			ResolvedFormats.Add(TextureKey, DestinationFormat ? *DestinationFormat : Plan.Format);
 			if (!ensure(StorageFormat)) return;
 			const FString& AllocationFormat = *StorageFormat;
-			GetOrCreateNodeTexture(TextureKey, AllocationFormat,
-				Resolution, Resolution, MipRequiredTextureKeys.Contains(TextureKey));
+			const bool bNeedMips = MipRequiredTextureKeys.Contains(TextureKey) && (Plan.Width > 1 || Plan.Height > 1);
+			GetOrCreateNodeTexture(TextureKey, AllocationFormat, Plan.Width, Plan.Height, bNeedMips);
 		}
 
 		// The shared multi-pass ping/pong pair holds rgba32float intermediates;
@@ -319,15 +321,17 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 		}
 		else if (Plan.UsesStaging())
 		{
-			GetOrCreateNodeTexture(GSharedPingKey, TEXT("rgba32float"), Resolution, Resolution);
+			const FString PingKey = FString::Printf(TEXT("%s.%ux%u"), GSharedPingKey, Plan.Width, Plan.Height);
+			GetOrCreateNodeTexture(PingKey, TEXT("rgba32float"), Plan.Width, Plan.Height);
 			if (Plan.Passes > 1)
 			{
-				GetOrCreateNodeTexture(GSharedPongKey, TEXT("rgba32float"), Resolution, Resolution);
+				const FString PongKey = FString::Printf(TEXT("%s.%ux%u"), GSharedPongKey, Plan.Width, Plan.Height);
+				GetOrCreateNodeTexture(PongKey, TEXT("rgba32float"), Plan.Width, Plan.Height);
 			}
 			for (int32 OutputIndex = 1; OutputIndex < Plan.Outputs.Num(); ++OutputIndex)
 			{
-				GetOrCreateNodeTexture(FString::Printf(TEXT("_multipass.output_%d"), OutputIndex),
-					TEXT("rgba32float"), Resolution, Resolution);
+				GetOrCreateNodeTexture(FString::Printf(TEXT("_multipass.output_%d.%ux%u"), OutputIndex, Plan.Width, Plan.Height),
+					TEXT("rgba32float"), Plan.Width, Plan.Height);
 			}
 		}
 	}
@@ -451,7 +455,8 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 			FAqueductTexture AqTex;
 			AqTex.Texture = Tex;
 			AqTex.FormatStr = FormatStr;
-			AqTex.Resolution = SrcWidth;
+			AqTex.Width = SrcWidth;
+			AqTex.Height = SrcHeight;
 			NodeTextures.Add(HostKey, MoveTemp(AqTex));
 			BitmapSourceCache.Add(NodeId, Source);
 			UE_LOG(LogAqueduct, Log, TEXT("Bitmap node %s: source '%s' (%dx%d %s)"),
@@ -488,18 +493,18 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 		{
 			if (PlanNodes[NodeId].UsesStaging())
 			{
-				DispatchMultiPassNode(RHICmdList, NodeId, *ShaderData, Resolution);
+				DispatchMultiPassNode(RHICmdList, NodeId, *ShaderData);
 			}
 			else
 			{
-				DispatchDynamicNode(RHICmdList, NodeId, *ShaderData, Resolution);
+				DispatchDynamicNode(RHICmdList, NodeId, *ShaderData);
 			}
 		}
 		else
 		{
-			DispatchTestNode(RHICmdList, NodeId, Resolution);
+			DispatchTestNode(RHICmdList, NodeId);
 		}
-		GenerateRequiredMipmapsForNode(RHICmdList, NodeId, Resolution);
+		GenerateRequiredMipmapsForNode(RHICmdList, NodeId);
 		if (!bBounded)
 		{
 			if (const FString* Sig = NodeSigs.Find(NodeId))
@@ -532,7 +537,9 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 
 	// Graph outputs come pre-resolved to texture keys in the plan. Outputs
 	// whose node resolves to rgba8unorm deliver the blue-noise-dithered
-	// conversion of the (wide) compute texture instead.
+	// conversion of the (wide) compute texture instead. Constant (1x1) or
+	// lower-res spatial outputs materialize at graph extent (GraphW x GraphH)
+	// at the delivery boundary.
 	OutputTextures.Empty();
 	for (const auto& Output : PlanOutputs)
 	{
@@ -547,8 +554,8 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 		if (ResolvedFormat && *ResolvedFormat == TEXT("rgba8unorm"))
 		{
 			const FString ConvKey = TEXT("_dither_") + TextureKey;
-			GetOrCreateNodeTexture(ConvKey, TEXT("rgba8unorm"), Resolution, Resolution);
-			DispatchDitherConversion(RHICmdList, TextureKey, ConvKey, Resolution);
+			GetOrCreateNodeTexture(ConvKey, TEXT("rgba8unorm"), GraphW, GraphH);
+			DispatchDitherConversion(RHICmdList, TextureKey, ConvKey);
 			OutputTextures.Add(Output.Key, GetNodeTexture(ConvKey));
 			// Bounded: the wide compute texture is dead once the dithered
 			// delivery copy exists (nothing downstream reads targets).
@@ -560,7 +567,23 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 		}
 		if (FTextureRHIRef Tex = GetNodeTexture(TextureKey))
 		{
-			OutputTextures.Add(Output.Key, Tex);
+			if (Tex->GetSizeX() != GraphW || Tex->GetSizeY() != GraphH)
+			{
+				const FAqueductTexture* SrcEntry = NodeTextures.Find(ResolvePoolKey(TextureKey));
+				const FString DeliverFmt = SrcEntry ? SrcEntry->FormatStr : (ResolvedFormat ? *ResolvedFormat : TEXT("rgba16float"));
+				const FString DeliverKey = TEXT("_deliver_") + TextureKey;
+				FTextureRHIRef DeliverTex = GetOrCreateNodeTexture(DeliverKey, DeliverFmt, GraphW, GraphH);
+				DispatchFormatConvert(RHICmdList, Tex, DeliverTex, false);
+				OutputTextures.Add(Output.Key, DeliverTex);
+				if (bBounded)
+				{
+					NodeTextures.Remove(ResolvePoolKey(TextureKey));
+				}
+			}
+			else
+			{
+				OutputTextures.Add(Output.Key, Tex);
+			}
 		}
 	}
 
@@ -618,29 +641,19 @@ FShaderResourceViewRHIRef FAqueductGraphExecutor::GetPlaceholderSRV(FRHICommandL
 }
 
 FShaderResourceViewRHIRef FAqueductGraphExecutor::GetDefaultColorSRV(
-	FRHICommandListImmediate& RHICmdList, const FLinearColor& Color, uint32 Resolution)
+	FRHICommandListImmediate& RHICmdList, const FLinearColor& Color)
 {
-	// Node shaders Load() texels at output-pixel coordinates, so a non-zero
-	// default color needs real resolution-sized texels; a 1x1 texture would
-	// read out-of-bounds (zero) everywhere except (0,0). The zero color can
-	// stay 1x1 because out-of-bounds loads read as zero.
-	const bool bZeroColor = Color.R == 0.f && Color.G == 0.f && Color.B == 0.f && Color.A == 0.f;
-	const uint32 Size = bZeroColor ? 1 : FMath::Max<uint32>(Resolution, 1);
-
-	const FString Key = FString::Printf(TEXT("%g_%g_%g_%g_%u"), Color.R, Color.G, Color.B, Color.A, Size);
+	// Under AqTexture v2, unconnected inputs carry AQ_TEX_CONSTANT and read
+	// (0, 0) from a 1x1 texture for every default color.
+	const FString Key = FString::Printf(TEXT("%g_%g_%g_%g"), Color.R, Color.G, Color.B, Color.A);
 	if (const TPair<FTextureRHIRef, FShaderResourceViewRHIRef>* Found = DefaultColorSRVs.Find(Key))
 	{
 		return Found->Value;
 	}
 
-	// RGBA16F initialized with the color: matches the Rust engine's
-	// unconnected-input default textures (create_default_texture /
-	// create_solid_texture). Uploaded as initial data like the placeholder
-	// above, for the same reason: ClearUAVFloat would disturb in-flight
-	// compute pipeline state.
 	const FRHITextureCreateDesc Desc =
 		FRHITextureCreateDesc::Create2D(TEXT("AqueductInputDefault"))
-		.SetExtent(Size, Size)
+		.SetExtent(1, 1)
 		.SetFormat(PF_FloatRGBA)
 		.SetFlags(ETextureCreateFlags::ShaderResource)
 		.SetInitialState(ERHIAccess::SRVCompute);
@@ -650,14 +663,8 @@ FShaderResourceViewRHIRef FAqueductGraphExecutor::GetDefaultColorSRV(
 	const FFloat16 Pixel[4] = {
 		FFloat16(Color.R), FFloat16(Color.G), FFloat16(Color.B), FFloat16(Color.A)
 	};
-	TArray<FFloat16> Data;
-	Data.SetNumUninitialized((int32)(Size * Size * 4));
-	for (uint32 i = 0; i < Size * Size; i++)
-	{
-		FMemory::Memcpy(Data.GetData() + i * 4, Pixel, sizeof(Pixel));
-	}
-	FUpdateTextureRegion2D Region(0, 0, 0, 0, Size, Size);
-	RHIUpdateTexture2D(Texture, 0, Region, Size * sizeof(Pixel), reinterpret_cast<const uint8*>(Data.GetData()));
+	FUpdateTextureRegion2D Region(0, 0, 0, 0, 1, 1);
+	RHIUpdateTexture2D(Texture, 0, Region, sizeof(Pixel), reinterpret_cast<const uint8*>(Pixel));
 
 	RHICmdList.Transition(FRHITransitionInfo(Texture, ERHIAccess::Unknown, ERHIAccess::SRVCompute));
 
@@ -847,12 +854,11 @@ void FAqueductGraphExecutor::ZeroFillScratchUAV(
 void FAqueductGraphExecutor::DispatchDitherConversion(
 	FRHICommandListImmediate& RHICmdList,
 	const FString& SourceKey,
-	const FString& DestKey,
-	uint32 Resolution)
+	const FString& DestKey)
 {
 	FAqueductTexture* SrcEntry = NodeTextures.Find(ResolvePoolKey(SourceKey));
 	FAqueductTexture* DstEntry = NodeTextures.Find(ResolvePoolKey(DestKey));
-	if (!ensure(SrcEntry) || !ensure(DstEntry)) return;
+	if (!ensure(SrcEntry) || !ensure(DstEntry) || !ensure(SrcEntry->Texture.IsValid()) || !ensure(DstEntry->Texture.IsValid())) return;
 
 	TShaderMapRef<FAqueductDitherCS> DitherShader(GetGlobalShaderMap(GMaxRHIFeatureLevel));
 	if (!ensure(DitherShader.IsValid())) return;
@@ -874,17 +880,17 @@ void FAqueductGraphExecutor::DispatchDitherConversion(
 	PassParameters.OutputTexture = DstUAV;
 	PassParameters.BlueNoiseTexture = NoiseSRV;
 
-	const uint32 GroupCount = FMath::DivideAndRoundUp(Resolution, (uint32)WORKGROUP_SIZE);
+	const uint32 GroupCountX = FMath::DivideAndRoundUp(DstEntry->Texture->GetSizeX(), (uint32)WORKGROUP_SIZE);
+	const uint32 GroupCountY = FMath::DivideAndRoundUp(DstEntry->Texture->GetSizeY(), (uint32)WORKGROUP_SIZE);
 	FComputeShaderUtils::Dispatch(RHICmdList, DitherShader, PassParameters,
-		FIntVector(GroupCount, GroupCount, 1));
+		FIntVector(GroupCountX, GroupCountY, 1));
 
 	RHICmdList.Transition(FRHITransitionInfo(DstEntry->Texture, ERHIAccess::UAVCompute, ERHIAccess::SRVCompute));
 }
 
 void FAqueductGraphExecutor::GenerateMipmapsInPlace(
 	FRHICommandListImmediate& RHICmdList,
-	const FTextureRHIRef& Texture,
-	uint32 Resolution) const
+	const FTextureRHIRef& Texture) const
 {
 	if (!Texture.IsValid() || Texture->GetNumMips() <= 1)
 	{
@@ -894,8 +900,8 @@ void FAqueductGraphExecutor::GenerateMipmapsInPlace(
 	const EPixelFormat Format = Texture->GetFormat();
 	const uint32 MipCount = Texture->GetNumMips();
 
-	uint32 MipW = Resolution;
-	uint32 MipH = Resolution;
+	uint32 MipW = Texture->GetSizeX();
+	uint32 MipH = Texture->GetSizeY();
 	for (uint32 Level = 1; Level < MipCount; Level++)
 	{
 		MipW = FMath::Max(MipW / 2u, 1u);
@@ -950,15 +956,14 @@ void FAqueductGraphExecutor::GenerateMipmapsInPlace(
 
 void FAqueductGraphExecutor::GenerateRequiredMipmapsForNode(
 	FRHICommandListImmediate& RHICmdList,
-	const FString& NodeId,
-	uint32 Resolution) const
+	const FString& NodeId) const
 {
 	for (const FString& TextureKey : MipRequiredTextureKeys)
 	{
 		const bool bOwnedByNode = TextureKey == NodeId || TextureKey.StartsWith(NodeId + TEXT("."));
 		if (bOwnedByNode)
 		{
-			GenerateMipmapsInPlace(RHICmdList, GetNodeTexture(TextureKey), Resolution);
+			GenerateMipmapsInPlace(RHICmdList, GetNodeTexture(TextureKey));
 		}
 	}
 }
@@ -970,13 +975,17 @@ void FAqueductGraphExecutor::GenerateRequiredMipmapsForNode(
 
 FAqueductGraphExecutor::FNodeDispatchSize FAqueductGraphExecutor::ResolveNodeDispatchSize(
 	const FString& NodeId,
-	uint32 PassIndex,
-	uint32 Resolution) const
+	uint32 PassIndex) const
 {
 	const FExecutionPlanNode* Plan = PlanNodes.Find(NodeId);
-	if (!Plan || Plan->Dispatch.IsEmpty())
+	if (!Plan)
 	{
-		return { Resolution, Resolution };
+		const FIntPoint GraphExtent = GetExtent();
+		return { FMath::Max(1u, (uint32)GraphExtent.X), FMath::Max(1u, (uint32)GraphExtent.Y) };
+	}
+	if (Plan->Dispatch.IsEmpty())
+	{
+		return { Plan->Width, Plan->Height };
 	}
 
 	const int32 Index = FMath::Min((int32)PassIndex, Plan->Dispatch.Num() - 1);
@@ -987,7 +996,6 @@ void FAqueductGraphExecutor::DispatchDynamicNode(
 	FRHICommandListImmediate& RHICmdList,
 	const FString& NodeId,
 	const FNodeShaderData& ShaderData,
-	uint32 Resolution,
 	uint32 PassIndex)
 {
 	FAqueductDynamicCS::FPermutationDomain PermDomain;
@@ -998,7 +1006,7 @@ void FAqueductGraphExecutor::DispatchDynamicNode(
 	{
 		UE_LOG(LogAqueduct, Error, TEXT("Shader not compiled for node %s (permutation %d)"),
 			*NodeId, ShaderData.PermutationIndex);
-		DispatchTestNode(RHICmdList, NodeId, Resolution);
+		DispatchTestNode(RHICmdList, NodeId);
 		return;
 	}
 
@@ -1056,7 +1064,7 @@ void FAqueductGraphExecutor::DispatchDynamicNode(
 			{
 				const FString ReadKey = Plan->bClearPassOutputs
 					? Plan->SizedPasses[PassIndex].Ping
-					: FString(PassIndex % 2 == 1 ? GSharedPingKey : GSharedPongKey);
+					: FString::Printf(TEXT("%s.%ux%u"), PassIndex % 2 == 1 ? GSharedPingKey : GSharedPongKey, Plan->Width, Plan->Height);
 				const FTextureRHIRef FeedbackTex = GetNodeTexture(ReadKey);
 				if (!ensure(FeedbackTex.IsValid())) return;
 				InputSRVs[i] = RHICmdList.CreateShaderResourceView(
@@ -1112,7 +1120,7 @@ void FAqueductGraphExecutor::DispatchDynamicNode(
 	{
 		if (InputSRVs[i]) continue;
 		const FLinearColor* Override = ShaderData.InputDefaults.Find(ShaderData.InputSemantics[i]);
-		InputSRVs[i] = GetDefaultColorSRV(RHICmdList, Override ? *Override : FLinearColor(0.f, 0.f, 0.f, 0.f), Resolution);
+		InputSRVs[i] = GetDefaultColorSRV(RHICmdList, Override ? *Override : FLinearColor(0.f, 0.f, 0.f, 0.f));
 	}
 
 	// SRV slots the shader never reads still need a bound descriptor to
@@ -1247,10 +1255,13 @@ void FAqueductGraphExecutor::DispatchDynamicNode(
 			{
 				FloatVal = (float)ShaderData.Passes;
 			}
-			else if (Plan->bClearPassOutputs &&
-				(ParamName == TEXT("node_output_width") || ParamName == TEXT("node_output_height")))
+			else if (Plan->bClearPassOutputs && ParamName == TEXT("node_output_width"))
 			{
-				FloatVal = (float)Resolution;
+				FloatVal = (float)Plan->Width;
+			}
+			else if (Plan->bClearPassOutputs && ParamName == TEXT("node_output_height"))
+			{
+				FloatVal = (float)Plan->Height;
 			}
 
 			reinterpret_cast<float*>(&PassParameters.AQ_Params[ArrayIdx])[CompIdx] = FloatVal;
@@ -1261,7 +1272,7 @@ void FAqueductGraphExecutor::DispatchDynamicNode(
 	// format-convert site for why the raw batched path is forbidden).
 	UE_LOG(LogAqueduct, Log, TEXT("  [%s] Binding parameters..."), *NodeId);
 
-	const FNodeDispatchSize DispatchSize = ResolveNodeDispatchSize(NodeId, PassIndex, Resolution);
+	const FNodeDispatchSize DispatchSize = ResolveNodeDispatchSize(NodeId, PassIndex);
 	const uint32 GroupCountX = FMath::DivideAndRoundUp(DispatchSize.Width, (uint32)WORKGROUP_SIZE);
 	const uint32 GroupCountY = FMath::DivideAndRoundUp(DispatchSize.Height, (uint32)WORKGROUP_SIZE);
 	UE_LOG(LogAqueduct, Log, TEXT("  [%s] Dispatching %dx%d groups..."), *NodeId, GroupCountX, GroupCountY);
@@ -1302,15 +1313,14 @@ FString FAqueductGraphExecutor::ResolvePassOutputKey(
 		return Plan.SizedPasses[PassIndex].Outputs[Semantic];
 	}
 	return OutputIndex == 0
-		? FString(PassIndex % 2 == 0 ? GSharedPingKey : GSharedPongKey)
-		: FString::Printf(TEXT("_multipass.output_%d"), OutputIndex);
+		? FString::Printf(TEXT("%s.%ux%u"), PassIndex % 2 == 0 ? GSharedPingKey : GSharedPongKey, Plan.Width, Plan.Height)
+		: FString::Printf(TEXT("_multipass.output_%d.%ux%u"), OutputIndex, Plan.Width, Plan.Height);
 }
 
 void FAqueductGraphExecutor::DispatchMultiPassNode(
 	FRHICommandListImmediate& RHICmdList,
 	const FString& NodeId,
-	const FNodeShaderData& ShaderData,
-	uint32 Resolution)
+	const FNodeShaderData& ShaderData)
 {
 	const uint32 TotalPasses = ShaderData.Passes;
 	UE_LOG(LogAqueduct, Log, TEXT("  [%s] Multi-pass: %d passes"), *NodeId, TotalPasses);
@@ -1332,7 +1342,7 @@ void FAqueductGraphExecutor::DispatchMultiPassNode(
 
 	for (uint32 Pass = 0; Pass < TotalPasses; ++Pass)
 	{
-		DispatchDynamicNode(RHICmdList, NodeId, ShaderData, Resolution, Pass);
+		DispatchDynamicNode(RHICmdList, NodeId, ShaderData, Pass);
 	}
 
 	// Format conversion: compute-shader blit from rgba32float ping/pong to the node's
@@ -1348,7 +1358,7 @@ void FAqueductGraphExecutor::DispatchMultiPassNode(
 		FAqueductTexture* DstEntry = NodeTextures.Find(ResolvePoolKey(DestinationKey));
 		if (SrcEntry && DstEntry && SrcEntry->Texture.IsValid() && DstEntry->Texture.IsValid())
 		{
-			DispatchFormatConvert(RHICmdList, SrcEntry->Texture, DstEntry->Texture, Resolution, PlanNodes[NodeId].bClampOutput);
+			DispatchFormatConvert(RHICmdList, SrcEntry->Texture, DstEntry->Texture, PlanNodes[NodeId].bClampOutput);
 		}
 	}
 
@@ -1361,8 +1371,7 @@ void FAqueductGraphExecutor::DispatchMultiPassNode(
 
 void FAqueductGraphExecutor::DispatchTestNode(
 	FRHICommandListImmediate& RHICmdList,
-	const FString& NodeId,
-	uint32 Resolution)
+	const FString& NodeId)
 {
 	FAqueductTexture* Entry = NodeTextures.Find(NodeId);
 	if (!Entry || !Entry->Texture.IsValid())
@@ -1388,14 +1397,15 @@ void FAqueductGraphExecutor::DispatchTestNode(
 	FAqueductTestCS::FParameters PassParameters;
 	PassParameters.OutputTexture = UAV;
 
-	const uint32 GroupCount = FMath::DivideAndRoundUp(Resolution, (uint32)WORKGROUP_SIZE);
+	const uint32 GroupCountX = FMath::DivideAndRoundUp(Entry->Texture->GetSizeX(), (uint32)WORKGROUP_SIZE);
+	const uint32 GroupCountY = FMath::DivideAndRoundUp(Entry->Texture->GetSizeY(), (uint32)WORKGROUP_SIZE);
 	FComputeShaderUtils::Dispatch(RHICmdList, TestShader, PassParameters,
-		FIntVector(GroupCount, GroupCount, 1));
+		FIntVector(GroupCountX, GroupCountY, 1));
 
 	RHICmdList.Transition(FRHITransitionInfo(Entry->Texture, ERHIAccess::UAVCompute, ERHIAccess::SRVCompute));
 
-	UE_LOG(LogAqueduct, Verbose, TEXT("Dispatched test shader for %s: %dx%d"),
-		*NodeId, Resolution, Resolution);
+	UE_LOG(LogAqueduct, Verbose, TEXT("Dispatched test shader for %s: %ux%u"),
+		*NodeId, Entry->Texture->GetSizeX(), Entry->Texture->GetSizeY());
 }
 
 

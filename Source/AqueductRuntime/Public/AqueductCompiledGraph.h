@@ -94,7 +94,8 @@ struct FCompiledDispatch
 struct FCompiledMipChain
 {
 	FTextureRHIRef OutputTexture;
-	uint32 Resolution = 0;
+	uint32 Width = 0;
+	uint32 Height = 0;
 	uint32 SourceNodeIndex = 0;
 };
 
@@ -104,7 +105,8 @@ struct FCompiledFormatConvert
 	bool bClampOutput = true;
 	FTextureRHIRef SrcTexture;   // primary ping/pong or secondary staging (rgba32float)
 	FTextureRHIRef DstTexture;   // semantic's actual output texture
-	uint32 Resolution = 0;
+	uint32 Width = 0;
+	uint32 Height = 0;
 	uint32 NodeIndex = 0;
 };
 
@@ -143,8 +145,8 @@ struct FCompiledGraph
 	// Scratch buffer for uniform data (reused every frame)
 	TArray<uint8> UniformScratch;
 
-	// Resolution
-	uint32 Resolution = 0;
+	// Graph extent
+	FIntPoint Extent = FIntPoint::ZeroValue;
 
 	// ---------------------------------------------------------------------------
 	// Methods

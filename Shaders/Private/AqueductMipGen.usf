@@ -11,23 +11,37 @@ RWTexture2D<float> DstMipR32;
 [numthreads(16, 16, 1)]
 void MipGenCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 {
+    uint2 DstDims;
+    DstMip.GetDimensions(DstDims.x, DstDims.y);
+    if (DispatchThreadId.x >= DstDims.x || DispatchThreadId.y >= DstDims.y) return;
+
+    uint2 SrcDims;
+    SrcMip.GetDimensions(SrcDims.x, SrcDims.y);
+    int2 MaxSrc = int2(SrcDims) - 1;
     int2 DstCoord = int2(DispatchThreadId.xy);
     int2 SrcCoord = DstCoord * 2;
-    float4 A = SrcMip.Load(int3(SrcCoord, 0));
-    float4 B = SrcMip.Load(int3(SrcCoord + int2(1, 0), 0));
-    float4 C = SrcMip.Load(int3(SrcCoord + int2(0, 1), 0));
-    float4 D = SrcMip.Load(int3(SrcCoord + int2(1, 1), 0));
+    float4 A = SrcMip.Load(int3(min(SrcCoord, MaxSrc), 0));
+    float4 B = SrcMip.Load(int3(min(SrcCoord + int2(1, 0), MaxSrc), 0));
+    float4 C = SrcMip.Load(int3(min(SrcCoord + int2(0, 1), MaxSrc), 0));
+    float4 D = SrcMip.Load(int3(min(SrcCoord + int2(1, 1), MaxSrc), 0));
     DstMip[DstCoord] = (A + B + C + D) * 0.25;
 }
 
 [numthreads(16, 16, 1)]
 void MipGenR32CS(uint3 DispatchThreadId : SV_DispatchThreadID)
 {
+    uint2 DstDims;
+    DstMipR32.GetDimensions(DstDims.x, DstDims.y);
+    if (DispatchThreadId.x >= DstDims.x || DispatchThreadId.y >= DstDims.y) return;
+
+    uint2 SrcDims;
+    SrcMipR32.GetDimensions(SrcDims.x, SrcDims.y);
+    int2 MaxSrc = int2(SrcDims) - 1;
     int2 DstCoord = int2(DispatchThreadId.xy);
     int2 SrcCoord = DstCoord * 2;
-    float A = SrcMipR32.Load(int3(SrcCoord, 0));
-    float B = SrcMipR32.Load(int3(SrcCoord + int2(1, 0), 0));
-    float C = SrcMipR32.Load(int3(SrcCoord + int2(0, 1), 0));
-    float D = SrcMipR32.Load(int3(SrcCoord + int2(1, 1), 0));
+    float A = SrcMipR32.Load(int3(min(SrcCoord, MaxSrc), 0));
+    float B = SrcMipR32.Load(int3(min(SrcCoord + int2(1, 0), MaxSrc), 0));
+    float C = SrcMipR32.Load(int3(min(SrcCoord + int2(0, 1), MaxSrc), 0));
+    float D = SrcMipR32.Load(int3(min(SrcCoord + int2(1, 1), MaxSrc), 0));
     DstMipR32[DstCoord] = (A + B + C + D) * 0.25;
 }

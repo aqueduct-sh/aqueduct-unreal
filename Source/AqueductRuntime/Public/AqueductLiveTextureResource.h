@@ -83,7 +83,7 @@ namespace AqueductLiveTexture
 	 * one place that decides how a live Aqueduct texture is backed.
 	 */
 	AQUEDUCTRUNTIME_API void EnsureLiveResource(
-		UTexture2D* Tex, EPixelFormat Format, uint32 Size, uint8 NumMips,
+		UTexture2D* Tex, EPixelFormat Format, uint32 SizeX, uint32 SizeY, uint8 NumMips,
 		bool bSRGB, FTextureResource*& InstalledPtr);
 
 	/** Hand Tex back to its engine-built (BC) resource if it still holds the

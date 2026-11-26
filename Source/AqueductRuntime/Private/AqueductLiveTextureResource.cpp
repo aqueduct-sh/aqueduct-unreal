@@ -73,10 +73,10 @@ namespace AqueductLiveTexture
 {
 
 void EnsureLiveResource(
-	UTexture2D* Tex, EPixelFormat Format, uint32 Size, uint8 NumMips,
+	UTexture2D* Tex, EPixelFormat Format, uint32 SizeX, uint32 SizeY, uint8 NumMips,
 	bool bSRGB, FTextureResource*& InstalledPtr)
 {
-	if (!Tex || Size == 0) return;
+	if (!Tex || SizeX == 0 || SizeY == 0) return;
 
 #if WITH_EDITOR
 	// Wait for the engine's own build to finish before we take over: only then
@@ -93,7 +93,7 @@ void EnsureLiveResource(
 	// we installed — if the engine's async build later reverted it,
 	// GetResource() differs and we reinstall.
 	FTextureResource* Cur = Tex->GetResource();
-	if (Cur && Cur == InstalledPtr && Cur->GetSizeX() == Size)
+	if (Cur && Cur == InstalledPtr && Cur->GetSizeX() == SizeX && Cur->GetSizeY() == SizeY)
 	{
 		return;
 	}
@@ -106,7 +106,7 @@ void EnsureLiveResource(
 	// released texture).
 	Tex->ReleaseResource();
 	FAqueductLiveTextureResource* New =
-		new FAqueductLiveTextureResource(Tex, Size, Size, NumMips, Format, bSRGB);
+		new FAqueductLiveTextureResource(Tex, SizeX, SizeY, NumMips, Format, bSRGB);
 	Tex->SetResource(New);
 	BeginInitResource(New);
 

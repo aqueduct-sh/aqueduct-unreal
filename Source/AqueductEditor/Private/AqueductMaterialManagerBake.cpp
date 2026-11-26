@@ -71,7 +71,8 @@ void FAqueductMaterialManager::EnqueueBakeCopiesRT(
 		const AqueductTextureWriter::FDeliveryScratch* S =
 			Scratch ? Scratch->Find(Target.Name) : nullptr;
 		if (!S || !S->Packed.IsValid()
-			|| S->Packed->GetSizeX() != Target.Resolution
+			|| S->Packed->GetSizeX() != Target.Width
+			|| S->Packed->GetSizeY() != Target.Height
 			|| S->Packed->GetFormat() != Target.ReadbackPF)
 		{
 			UE_LOG(LogAqueductMaterial, Warning,
@@ -82,7 +83,7 @@ void FAqueductMaterialManager::EnqueueBakeCopiesRT(
 
 		RHICmdList.Transition(FRHITransitionInfo(S->Packed, ERHIAccess::Unknown, ERHIAccess::CopySrc));
 		Target.Readback->EnqueueCopy(RHICmdList, S->Packed, FIntVector(0, 0, 0), 0,
-			FIntVector(Target.Resolution, Target.Resolution, 1));
+			FIntVector(Target.Width, Target.Height, 1));
 		RHICmdList.Transition(FRHITransitionInfo(S->Packed, ERHIAccess::CopySrc, ERHIAccess::SRVMask));
 	}
 }
@@ -106,18 +107,19 @@ void FAqueductMaterialManager::EnqueueBakeReadbackCommands(
 void FAqueductMaterialManager::CompactRowsInto(const FPendingBakeOutput& Target, uint8* Dest)
 {
 	const uint32 BytesPerPixel = GPixelFormats[Target.ReadbackPF].BlockBytes;
-	const uint32 Res = Target.Resolution;
-	const int64 RowBytes = (int64)Res * BytesPerPixel;
+	const uint32 Width = Target.Width;
+	const uint32 Height = Target.Height;
+	const int64 RowBytes = (int64)Width * BytesPerPixel;
 	const int64 SrcPitchBytes = (int64)Target.RowPitchInPixels * BytesPerPixel;
 
 	if (Target.ReadbackPF == PF_R8G8B8A8)
 	{
 		// Packed RGBA bytes → TSF_BGRA8 source layout (R↔B swizzle).
-		for (uint32 Y = 0; Y < Res; Y++)
+		for (uint32 Y = 0; Y < Height; Y++)
 		{
 			const uint8* Src = static_cast<const uint8*>(Target.MappedRows) + (int64)Y * SrcPitchBytes;
 			uint8* Dst = Dest + (int64)Y * RowBytes;
-			for (uint32 X = 0; X < Res; X++)
+			for (uint32 X = 0; X < Width; X++)
 			{
 				Dst[X * 4 + 0] = Src[X * 4 + 2];
 				Dst[X * 4 + 1] = Src[X * 4 + 1];
@@ -129,7 +131,7 @@ void FAqueductMaterialManager::CompactRowsInto(const FPendingBakeOutput& Target,
 	}
 
 	// PF_A16B16G16R16 → TSF_RGBA16 and PF_G8 → TSF_G8 are layout-identical.
-	for (uint32 Y = 0; Y < Res; Y++)
+	for (uint32 Y = 0; Y < Height; Y++)
 	{
 		FMemory::Memcpy(
 			Dest + (int64)Y * RowBytes,
@@ -230,7 +232,8 @@ bool FAqueductMaterialManager::BakeGraph(const FString& GraphFilePath, bool bAll
 		Target.Name = Delivery.Name;
 		Target.Kind = Delivery.Kind;
 		Target.CombinedHash = Delivery.CombinedHash;
-		Target.Resolution = Delivery.Resolution;
+		Target.Width = Delivery.Width;
+		Target.Height = Delivery.Height;
 		Target.ReadbackPF = AqueductTextureWriter::PackedPixelFormat(Delivery.Kind);
 		Target.Readback = MakeShared<FRHIGPUTextureReadback>(TEXT("AqueductBakeReadback"));
 	}
@@ -263,7 +266,7 @@ bool FAqueductMaterialManager::BakeGraph(const FString& GraphFilePath, bool bAll
 		UTexture2D* Tex = State->OutputTextures.FindRef(Target.Name);
 		if (!Tex) continue;
 
-		uint8* MipPtr = AqueductTexture::BeginWritePixels(Tex, Target.Resolution, Target.Kind, bAnimated);
+		uint8* MipPtr = AqueductTexture::BeginWritePixels(Tex, Target.Width, Target.Height, Target.Kind, bAnimated);
 		if (MipPtr)
 		{
 			CompactRowsInto(Target, MipPtr);

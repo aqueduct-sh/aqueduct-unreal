@@ -109,7 +109,17 @@ LoadedGraph *aqueduct_graph_parse_toml(const char *toml, const LoadedRegistry *r
 void aqueduct_graph_free(LoadedGraph *handle);
 
 /**
- * Get the graph resolution.
+ * Get the graph width in pixels.
+ */
+uint32_t aqueduct_graph_resolution_width(const LoadedGraph *handle);
+
+/**
+ * Get the graph height in pixels.
+ */
+uint32_t aqueduct_graph_resolution_height(const LoadedGraph *handle);
+
+/**
+ * Get the graph's maximum axis dimension (width.max(height)).
  */
 uint32_t aqueduct_graph_resolution(const LoadedGraph *handle);
 

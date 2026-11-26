@@ -33,10 +33,9 @@ namespace UE::Aqueduct
 static void RecordMipChain(
 	FCompiledGraph& CG,
 	const FString& SourceKey,
-	FTextureRHIRef OutputTexture,
-	uint32 Resolution)
+	FTextureRHIRef OutputTexture)
 {
-	if (!OutputTexture.IsValid())
+	if (!OutputTexture.IsValid() || OutputTexture->GetNumMips() <= 1)
 	{
 		return;
 	}
@@ -60,7 +59,8 @@ static void RecordMipChain(
 	}
 	FCompiledMipChain Chain;
 	Chain.OutputTexture = OutputTexture;
-	Chain.Resolution = Resolution;
+	Chain.Width = OutputTexture->GetSizeX();
+	Chain.Height = OutputTexture->GetSizeY();
 	Chain.SourceNodeIndex = *SourceIndex;
 	CG.MipChains.Add(MoveTemp(Chain));
 }
@@ -75,7 +75,7 @@ void FAqueductGraphExecutor::BuildCompiledGraph(FRHICommandListImmediate& RHICmd
 	// lives until ReleaseGraphResources.
 	if (ShouldEngageBounded() && FramePlan.IsValid())
 	{
-		CreateMippedPoolSlots(FramePlan, TEXT("_pool_"), GetResolution());
+		CreateMippedPoolSlots(FramePlan, TEXT("_pool_"));
 		PoolRemap.Reset();
 		for (const auto& A : FramePlan.Assign)
 		{
@@ -97,12 +97,12 @@ void FAqueductGraphExecutor::BuildCompiledGraph(FRHICommandListImmediate& RHICmd
 
 	if (!Graph || !bShadersCompiled) return;
 
-	uint32 Resolution = aqueduct_graph_resolution(Graph);
+	const FIntPoint GraphExtent = GetExtent();
 
 	const TArray<FString>& ExecutionOrder = PlanOrder;
 
 	auto CG = MakeUnique<FCompiledGraph>();
-	CG->Resolution = Resolution;
+	CG->Extent = GraphExtent;
 
 	// Which params are time expressions (evaluation itself happens in Rust
 	// each frame; replay only needs the dirty-tracking set).
@@ -140,11 +140,15 @@ void FAqueductGraphExecutor::BuildCompiledGraph(FRHICommandListImmediate& RHICmd
 			{
 				CP.Source = EParamSource::PassIndex;
 			}
-			else if (PlanNodes[NodeId].bClearPassOutputs &&
-				(ParamPair.Key == TEXT("node_output_width") || ParamPair.Key == TEXT("node_output_height")))
+			else if (PlanNodes[NodeId].bClearPassOutputs && ParamPair.Key == TEXT("node_output_width"))
 			{
 				CP.Source = EParamSource::Static;
-				CP.Value = (float)Resolution;
+				CP.Value = (float)PlanNodes[NodeId].Width;
+			}
+			else if (PlanNodes[NodeId].bClearPassOutputs && ParamPair.Key == TEXT("node_output_height"))
+			{
+				CP.Source = EParamSource::Static;
+				CP.Value = (float)PlanNodes[NodeId].Height;
 			}
 			else if (ParamPair.Key == TEXT("total_passes"))
 			{
@@ -225,7 +229,7 @@ void FAqueductGraphExecutor::BuildCompiledGraph(FRHICommandListImmediate& RHICmd
 			FCompiledDispatch& D = CG->Dispatches.AddDefaulted_GetRef();
 			D.PermutationIndex = SD->PermutationIndex;
 			D.PipelineId = PipelineId;
-			const FNodeDispatchSize DispatchSize = ResolveNodeDispatchSize(NodeId, PassIdx, Resolution);
+			const FNodeDispatchSize DispatchSize = ResolveNodeDispatchSize(NodeId, PassIdx);
 			D.WorkgroupsX = FMath::DivideAndRoundUp(DispatchSize.Width, (uint32)WORKGROUP_SIZE);
 			D.WorkgroupsY = FMath::DivideAndRoundUp(DispatchSize.Height, (uint32)WORKGROUP_SIZE);
 			D.NodeIndex = NodeIdx;
@@ -314,15 +318,13 @@ void FAqueductGraphExecutor::BuildCompiledGraph(FRHICommandListImmediate& RHICmd
 					{
 						// First pass: no feedback. Transparent black, matching
 						// the Rust engine's `_default_ping` texture.
-						D.InputSRVs[i] = GetDefaultColorSRV(RHICmdList, FLinearColor(0.f, 0.f, 0.f, 0.f), Resolution);
+						D.InputSRVs[i] = GetDefaultColorSRV(RHICmdList, FLinearColor(0.f, 0.f, 0.f, 0.f));
 					}
 					else
 					{
-						FString PingKey = GSharedPingKey;
-						FString PongKey = GSharedPongKey;
 						const FString ReadKey = NodePlan.bClearPassOutputs
 							? NodePlan.SizedPasses[PassIdx].Ping
-							: ((PassIdx % 2 == 1) ? PingKey : PongKey);
+							: FString::Printf(TEXT("%s.%ux%u"), (PassIdx % 2 == 1) ? GSharedPingKey : GSharedPongKey, NodePlan.Width, NodePlan.Height);
 						FAqueductTexture* ReadEntry = NodeTextures.Find(ResolvePoolKey(ReadKey));
 						if (ReadEntry && ReadEntry->Texture.IsValid())
 						{
@@ -349,7 +351,7 @@ void FAqueductGraphExecutor::BuildCompiledGraph(FRHICommandListImmediate& RHICmd
 								.SetDimension(ETextureDimension::Texture2D));
 						if (SD->MipmappedInputs.Contains(Semantic))
 						{
-							RecordMipChain(*CG, SourceKey, InputTex, Resolution);
+							RecordMipChain(*CG, SourceKey, InputTex);
 						}
 						continue;
 					}
@@ -358,7 +360,7 @@ void FAqueductGraphExecutor::BuildCompiledGraph(FRHICommandListImmediate& RHICmd
 				// input_defaults entry, else transparent black), matching
 				// the Rust engine's unconnected-input default.
 				const FLinearColor* Override = SD->InputDefaults.Find(Semantic);
-				D.InputSRVs[i] = GetDefaultColorSRV(RHICmdList, Override ? *Override : FLinearColor(0.f, 0.f, 0.f, 0.f), Resolution);
+				D.InputSRVs[i] = GetDefaultColorSRV(RHICmdList, Override ? *Override : FLinearColor(0.f, 0.f, 0.f, 0.f));
 			}
 
 			// SRV slots the shader never reads still need a bound
@@ -401,7 +403,8 @@ void FAqueductGraphExecutor::BuildCompiledGraph(FRHICommandListImmediate& RHICmd
 					FCompiledFormatConvert FC;
 					FC.SrcTexture = SrcEntry->Texture;
 					FC.DstTexture = DstEntry->Texture;
-					FC.Resolution = Resolution;
+					FC.Width = DstEntry->Texture->GetSizeX();
+					FC.Height = DstEntry->Texture->GetSizeY();
 					FC.NodeIndex = NodeIdx;
 					FC.bClampOutput = NodePlan.bClampOutput;
 					CG->FormatConverts.Add(MoveTemp(FC));
@@ -589,7 +592,7 @@ void FAqueductGraphExecutor::ReplayCompiledGraph(FRHICommandListImmediate& RHICm
 			ConvertEndQuery = RHICreateRenderQuery(RQT_AbsoluteTime);
 			RHICmdList.EndRenderQuery(ConvertStartQuery);
 		}
-		DispatchFormatConvert(RHICmdList, FC.SrcTexture, FC.DstTexture, FC.Resolution, FC.bClampOutput);
+		DispatchFormatConvert(RHICmdList, FC.SrcTexture, FC.DstTexture, FC.bClampOutput);
 		LastPipelineId = UINT32_MAX; // convert changed pipeline
 		if (bProfilePerNode)
 		{
@@ -618,7 +621,7 @@ void FAqueductGraphExecutor::ReplayCompiledGraph(FRHICommandListImmediate& RHICm
 		{
 			if (Chain.SourceNodeIndex == uint32(NodeIdx))
 			{
-				GenerateMipmapsInPlace(RHICmdList, Chain.OutputTexture, Chain.Resolution);
+				GenerateMipmapsInPlace(RHICmdList, Chain.OutputTexture);
 				LastPipelineId = UINT32_MAX;
 			}
 		}
@@ -823,39 +826,51 @@ void FAqueductGraphExecutor::ReplayCompiledGraph(FRHICommandListImmediate& RHICm
 		IssueFormatConvert(FCIdx);
 	}
 
-	// Re-run dithered rgba8 conversion for dirty outputs.
-	// Uses the same DispatchDitherConversion as ExecuteFull.
-	uint32 Resolution = CG.Resolution;
+	// Re-run dithered rgba8 conversion and constant/resized delivery expansion
+	// for dirty outputs. Uses the same paths as ExecuteFull.
 	for (const auto& FmtPair : ResolvedFormats)
 	{
-		if (FmtPair.Value != TEXT("rgba8unorm")) continue;
 		FString ProducerId = FmtPair.Key;
 		int32 DotIndex = INDEX_NONE;
 		if (ProducerId.FindChar(TEXT('.'), DotIndex)) ProducerId = ProducerId.Left(DotIndex);
 		const uint32* NodeIdx = CG.NodeIdToIndex.Find(ProducerId);
 		if (!NodeIdx || !CG.NodeDirty[*NodeIdx]) continue;
 
-		FString ConvKey = TEXT("_dither_") + FmtPair.Key;
-		if (NodeTextures.Contains(ResolvePoolKey(ConvKey)))
+		if (FmtPair.Value == TEXT("rgba8unorm"))
 		{
-			FRenderQueryRHIRef ProfileStartQuery;
-			FRenderQueryRHIRef ProfileEndQuery;
-			if (bProfilePerNode)
+			FString ConvKey = TEXT("_dither_") + FmtPair.Key;
+			if (NodeTextures.Contains(ResolvePoolKey(ConvKey)))
 			{
-				ProfileStartQuery = RHICreateRenderQuery(RQT_AbsoluteTime);
-				ProfileEndQuery = RHICreateRenderQuery(RQT_AbsoluteTime);
-				RHICmdList.EndRenderQuery(ProfileStartQuery);
+				FRenderQueryRHIRef ProfileStartQuery;
+				FRenderQueryRHIRef ProfileEndQuery;
+				if (bProfilePerNode)
+				{
+					ProfileStartQuery = RHICreateRenderQuery(RQT_AbsoluteTime);
+					ProfileEndQuery = RHICreateRenderQuery(RQT_AbsoluteTime);
+					RHICmdList.EndRenderQuery(ProfileStartQuery);
+				}
+				DispatchDitherConversion(RHICmdList, FmtPair.Key, ConvKey);
+				if (bProfilePerNode)
+				{
+					RHICmdList.EndRenderQuery(ProfileEndQuery);
+					FPendingProfileRecord& Record = PendingProfileRecords.AddDefaulted_GetRef();
+					Record.NodeIndex = *NodeIdx;
+					Record.Dispatches = 1;
+					Record.TotalPasses = 1;
+					Record.StartQuery = ProfileStartQuery;
+					Record.EndQuery = ProfileEndQuery;
+				}
 			}
-			DispatchDitherConversion(RHICmdList, FmtPair.Key, ConvKey, Resolution);
-			if (bProfilePerNode)
+		}
+		else
+		{
+			const FString DeliverKey = TEXT("_deliver_") + FmtPair.Key;
+			if (FAqueductTexture* DstEntry = NodeTextures.Find(ResolvePoolKey(DeliverKey)))
 			{
-				RHICmdList.EndRenderQuery(ProfileEndQuery);
-				FPendingProfileRecord& Record = PendingProfileRecords.AddDefaulted_GetRef();
-				Record.NodeIndex = *NodeIdx;
-				Record.Dispatches = 1;
-				Record.TotalPasses = 1;
-				Record.StartQuery = ProfileStartQuery;
-				Record.EndQuery = ProfileEndQuery;
+				if (FTextureRHIRef SrcTex = GetNodeTexture(FmtPair.Key))
+				{
+					DispatchFormatConvert(RHICmdList, SrcTex, DstEntry->Texture, false);
+				}
 			}
 		}
 	}

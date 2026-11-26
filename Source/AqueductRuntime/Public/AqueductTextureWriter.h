@@ -91,7 +91,7 @@ namespace AqueductTextureWriter
 	 *  graph/executor resolution — the same source the delivery chain uses, so
 	 *  the live resource and the delivery never disagree on size. Game thread. */
 	AQUEDUCTRUNTIME_API void EnsureLiveDeliveryResource(
-		UTexture2D* Tex, EAqueductMapKind Kind, uint32 Size, FTextureResource*& InstalledPtr);
+		UTexture2D* Tex, EAqueductMapKind Kind, uint32 SizeX, uint32 SizeY, FTextureResource*& InstalledPtr);
 
 	struct FDeliveryTarget
 	{

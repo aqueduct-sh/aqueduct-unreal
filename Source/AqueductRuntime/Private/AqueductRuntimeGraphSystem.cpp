@@ -248,8 +248,8 @@ void FAqueductRuntimeGraphSystem::ExecuteGraphAtTime(FRuntimeGraph& Graph, float
 		// SAME source the delivery chain sizes from, so the live resource and the
 		// delivery can never disagree on size (a mismatch would silently skip the
 		// delivery and freeze the animation on its poster).
-		const uint32 Size = Graph.Executor->GetResolution();
-		EnsureLiveDeliveryResource(Tex, Kind, Size, Graph.LiveResources.FindOrAdd(TexPair.Key));
+		const FIntPoint Extent = Graph.Executor->GetExtent();
+		EnsureLiveDeliveryResource(Tex, Kind, (uint32)FMath::Max(1, Extent.X), (uint32)FMath::Max(1, Extent.Y), Graph.LiveResources.FindOrAdd(TexPair.Key));
 
 		FTextureResource* DstResource = Tex->GetResource();
 		if (!DstResource || !DstResource->TextureRHI.IsValid()) continue;

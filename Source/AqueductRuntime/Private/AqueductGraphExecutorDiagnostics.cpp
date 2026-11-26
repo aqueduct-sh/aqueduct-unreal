@@ -217,6 +217,11 @@ const TCHAR* ClassifyVramTextureKey(const FString& Key, FString& OutNodeId)
 		OutNodeId = AqueductVramNodeOf(Key.Mid(8));
 		return TEXT("outputs");
 	}
+	if (Key.StartsWith(TEXT("_deliver_")))
+	{
+		OutNodeId = AqueductVramNodeOf(Key.Mid(9));
+		return TEXT("outputs");
+	}
 	if (Key.Contains(TEXT(".__host_")))
 	{
 		OutNodeId = AqueductVramNodeOf(Key);
@@ -277,7 +282,7 @@ void FAqueductGraphExecutor::UpdateVramPeak()
 FAqueductVramSnapshot FAqueductGraphExecutor::GetVramSnapshot() const
 {
 	FAqueductVramSnapshot Snapshot;
-	Snapshot.Resolution = GetResolution();
+	Snapshot.Resolution = GetExtent();
 
 	TMap<FString, FAqueductVramCategory> Categories;
 	TMap<FString, FAqueductVramNodeUsage> NodeUsage;
@@ -370,7 +375,10 @@ FString FAqueductGraphExecutor::VramSnapshotToJson(const FAqueductVramSnapshot& 
 	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetNumberField(TEXT("version"), Snapshot.Version);
 	Root->SetStringField(TEXT("backend"), Snapshot.Backend);
-	Root->SetNumberField(TEXT("resolution"), Snapshot.Resolution);
+	TArray<TSharedPtr<FJsonValue>> ResolutionArr;
+	ResolutionArr.Add(MakeShared<FJsonValueNumber>(Snapshot.Resolution.X));
+	ResolutionArr.Add(MakeShared<FJsonValueNumber>(Snapshot.Resolution.Y));
+	Root->SetArrayField(TEXT("resolution"), ResolutionArr);
 	Root->SetNumberField(TEXT("currentBytes"), static_cast<double>(Snapshot.CurrentBytes));
 	Root->SetNumberField(TEXT("peakBytes"), static_cast<double>(Snapshot.PeakBytes));
 	Root->SetNumberField(TEXT("textureBytes"), static_cast<double>(Snapshot.TextureBytes));
