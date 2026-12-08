@@ -26,9 +26,6 @@
 namespace UE::Aqueduct
 {
 
-const TCHAR* const GSharedPingKey = TEXT("_multipass.ping");
-const TCHAR* const GSharedPongKey = TEXT("_multipass.pong");
-
 // ---------------------------------------------------------------------------
 // Shared helpers for shader compilation
 // ---------------------------------------------------------------------------
@@ -321,16 +318,16 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 		}
 		else if (Plan.UsesStaging())
 		{
-			const FString PingKey = FString::Printf(TEXT("%s.%ux%u"), GSharedPingKey, Plan.Width, Plan.Height);
-			GetOrCreateNodeTexture(PingKey, TEXT("rgba32float"), Plan.Width, Plan.Height);
+			GetOrCreateNodeTexture(SharedMultipassPingPongKey(Plan.Width, Plan.Height, true),
+				TEXT("rgba32float"), Plan.Width, Plan.Height);
 			if (Plan.Passes > 1)
 			{
-				const FString PongKey = FString::Printf(TEXT("%s.%ux%u"), GSharedPongKey, Plan.Width, Plan.Height);
-				GetOrCreateNodeTexture(PongKey, TEXT("rgba32float"), Plan.Width, Plan.Height);
+				GetOrCreateNodeTexture(SharedMultipassPingPongKey(Plan.Width, Plan.Height, false),
+					TEXT("rgba32float"), Plan.Width, Plan.Height);
 			}
 			for (int32 OutputIndex = 1; OutputIndex < Plan.Outputs.Num(); ++OutputIndex)
 			{
-				GetOrCreateNodeTexture(FString::Printf(TEXT("_multipass.output_%d.%ux%u"), OutputIndex, Plan.Width, Plan.Height),
+				GetOrCreateNodeTexture(SharedMultipassOutputKey(Plan.Width, Plan.Height, OutputIndex),
 					TEXT("rgba32float"), Plan.Width, Plan.Height);
 			}
 		}
@@ -1064,7 +1061,7 @@ void FAqueductGraphExecutor::DispatchDynamicNode(
 			{
 				const FString ReadKey = Plan->bClearPassOutputs
 					? Plan->SizedPasses[PassIndex].Ping
-					: FString::Printf(TEXT("%s.%ux%u"), PassIndex % 2 == 1 ? GSharedPingKey : GSharedPongKey, Plan->Width, Plan->Height);
+					: SharedMultipassPingPongKey(Plan->Width, Plan->Height, PassIndex % 2 == 1);
 				const FTextureRHIRef FeedbackTex = GetNodeTexture(ReadKey);
 				if (!ensure(FeedbackTex.IsValid())) return;
 				InputSRVs[i] = RHICmdList.CreateShaderResourceView(
@@ -1313,8 +1310,8 @@ FString FAqueductGraphExecutor::ResolvePassOutputKey(
 		return Plan.SizedPasses[PassIndex].Outputs[Semantic];
 	}
 	return OutputIndex == 0
-		? FString::Printf(TEXT("%s.%ux%u"), PassIndex % 2 == 0 ? GSharedPingKey : GSharedPongKey, Plan.Width, Plan.Height)
-		: FString::Printf(TEXT("_multipass.output_%d.%ux%u"), OutputIndex, Plan.Width, Plan.Height);
+		? SharedMultipassPingPongKey(Plan.Width, Plan.Height, PassIndex % 2 == 0)
+		: SharedMultipassOutputKey(Plan.Width, Plan.Height, OutputIndex);
 }
 
 void FAqueductGraphExecutor::DispatchMultiPassNode(

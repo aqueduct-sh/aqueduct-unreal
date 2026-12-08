@@ -510,7 +510,13 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 		const FIntPoint GraphExtent = GetExtent();
 		const uint64 GraphResPx = uint64(FMath::Max(1, GraphExtent.X)) * uint64(FMath::Max(1, GraphExtent.Y));
 		TSet<FString> CountedPassResources;
-		TMap<FIntPoint, TPair<int32, int32>> SharedStagingByExtent;
+		auto CountStagingResource = [&](const FString& Key, uint32 W, uint32 H) {
+			if (!CountedPassResources.Contains(Key))
+			{
+				PredictedResidentBytes += uint64(W) * uint64(H) * 16;
+				CountedPassResources.Add(Key);
+			}
+		};
 		auto FormatBpp = [](const FString& Token) -> uint64 {
 			if (Token == TEXT("rgba32float")) return 16;
 			if (Token == TEXT("rgba16float")) return 8;
@@ -531,24 +537,21 @@ bool FAqueductGraphExecutor::LoadExecutionPlan()
 			{
 				for (const auto& Resource : P.PassResources)
 				{
-					if (!CountedPassResources.Contains(Resource.Key))
-					{
-						PredictedResidentBytes += uint64(Resource.Value.Width) * Resource.Value.Height * 16;
-						CountedPassResources.Add(Resource.Key);
-					}
+					CountStagingResource(Resource.Key, Resource.Value.Width, Resource.Value.Height);
 				}
 			}
 			else if (P.UsesStaging())
 			{
-				TPair<int32, int32>& Counts = SharedStagingByExtent.FindOrAdd(FIntPoint((int32)P.Width, (int32)P.Height));
-				Counts.Key = FMath::Max(Counts.Key, P.Passes > 1 ? 2 : 1);
-				Counts.Value = FMath::Max(Counts.Value, P.Outputs.Num() - 1);
+				CountStagingResource(SharedMultipassPingPongKey(P.Width, P.Height, true), P.Width, P.Height);
+				if (P.Passes > 1)
+				{
+					CountStagingResource(SharedMultipassPingPongKey(P.Width, P.Height, false), P.Width, P.Height);
+				}
+				for (int32 OutputIndex = 1; OutputIndex < P.Outputs.Num(); ++OutputIndex)
+				{
+					CountStagingResource(SharedMultipassOutputKey(P.Width, P.Height, OutputIndex), P.Width, P.Height);
+				}
 			}
-		}
-		for (const auto& Pair : SharedStagingByExtent)
-		{
-			const uint64 ExtentPx = uint64(Pair.Key.X) * uint64(Pair.Key.Y);
-			PredictedResidentBytes += uint64(Pair.Value.Key + Pair.Value.Value) * ExtentPx * 16;
 		}
 		for (const FString& SourceKey : MipRequiredTextureKeys)
 		{

@@ -11,13 +11,19 @@ DECLARE_LOG_CATEGORY_EXTERN(LogAqueduct, Log, All);
 namespace UE::Aqueduct
 {
 
-// Multipass ping/pong textures are SHARED by all multipass nodes: node
-// execution is strictly serial and the pair's contents are dead the moment a
-// node's format-convert lands in its output texture. Keys keep the
-// `.ping`/`.pong` suffix (the VRAM classifier keys off it). Mirrors the wgpu
-// engine's SHARED_PING_KEY/SHARED_PONG_KEY.
-extern const TCHAR* const GSharedPingKey;
-extern const TCHAR* const GSharedPongKey;
+// Multipass ping/pong textures are SHARED by all multipass and pass_sizes
+// nodes at the same extent: node execution is strictly serial and the pair's
+// contents are dead once a node's format-convert lands in its output texture.
+// Keys mirror pass_plan.rs (`_multipass.{W}x{H}.ping` / `.pong` / `.output_{i}`).
+inline FString SharedMultipassPingPongKey(uint32 Width, uint32 Height, bool bPing)
+{
+	return FString::Printf(TEXT("_multipass.%ux%u.%s"), Width, Height, bPing ? TEXT("ping") : TEXT("pong"));
+}
+
+inline FString SharedMultipassOutputKey(uint32 Width, uint32 Height, int32 OutputIndex)
+{
+	return FString::Printf(TEXT("_multipass.%ux%u.output_%d"), Width, Height, OutputIndex);
+}
 
 /** Owning node of a NodeTextures key; empty for engine-internal keys. */
 FString AqueductVramNodeOf(const FString& Key);

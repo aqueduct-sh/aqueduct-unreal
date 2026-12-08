@@ -324,7 +324,7 @@ void FAqueductGraphExecutor::BuildCompiledGraph(FRHICommandListImmediate& RHICmd
 					{
 						const FString ReadKey = NodePlan.bClearPassOutputs
 							? NodePlan.SizedPasses[PassIdx].Ping
-							: FString::Printf(TEXT("%s.%ux%u"), (PassIdx % 2 == 1) ? GSharedPingKey : GSharedPongKey, NodePlan.Width, NodePlan.Height);
+							: SharedMultipassPingPongKey(NodePlan.Width, NodePlan.Height, PassIdx % 2 == 1);
 						FAqueductTexture* ReadEntry = NodeTextures.Find(ResolvePoolKey(ReadKey));
 						if (ReadEntry && ReadEntry->Texture.IsValid())
 						{
