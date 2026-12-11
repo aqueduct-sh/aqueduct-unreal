@@ -522,7 +522,7 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 				// free for real; pooled keys keep their slot for reuse.
 				if (!PoolRemap.Contains(DeadKey))
 				{
-					NodeTextures.Remove(DeadKey);
+					NodeTextures.Remove(RuntimeTextureKey(DeadKey));
 				}
 			}
 		}
