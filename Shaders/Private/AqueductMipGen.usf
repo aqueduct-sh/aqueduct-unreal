@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Mipmap generation: 2x2 box-filter downsample.
 // Reads from source mip level, writes to destination mip level at half resolution.
 

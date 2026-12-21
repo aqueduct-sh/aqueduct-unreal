@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 #include "AqueductGraphAsset.h"
 #include "AqueductGraphExecutor.h"
 #include "AqueductPaths.h"

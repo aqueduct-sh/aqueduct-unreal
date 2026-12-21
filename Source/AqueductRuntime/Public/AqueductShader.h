@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Aqueduct GPU shaders — compiled through UE's standard shader pipeline.
 
 #pragma once

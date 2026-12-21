@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Aqueduct delivery chain: float graph outputs → the uncompressed bytes every
 // live/dynamic texture is sampled in (and the bake reads back).
 //

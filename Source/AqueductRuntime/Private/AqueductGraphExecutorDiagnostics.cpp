@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // AqueductGraphExecutor diagnostics: product GPU profiling and VRAM
 // bookkeeping over the executor's working set.
 

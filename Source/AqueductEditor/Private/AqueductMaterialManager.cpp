@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 #include "AqueductMaterialManager.h"
 #include "AqueductMaterialManagerShared.h"
 #include "AqueductTexture.h"

@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Third-party external module: links the prebuilt Rust aqueduct-ffi shared
 // library. A shared library rather than a static archive: dead code is
 // already eliminated (the distributed file stays small), internal Rust

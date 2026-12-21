@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // AqueductAssets: the project-resident content-addressed asset store
 // (content-addressed bitmap assets).
 //

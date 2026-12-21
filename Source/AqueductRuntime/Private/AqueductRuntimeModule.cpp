@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 #include "AqueductRuntimeModule.h"
 #include "AqueductGraphExecutor.h"
 #include "AqueductPaths.h"
@@ -5,6 +7,7 @@
 #include "Modules/ModuleManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/CoreDelegates.h"
+#include "Runtime/Launch/Resources/Version.h"
 #include "Async/Async.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -148,7 +151,11 @@ void FAqueductRuntimeModule::StartupModule()
 	}
 	else
 	{
+#if ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8)
+		PostEngineInitHandle = FCoreDelegates::GetOnPostEngineInit().AddLambda([]()
+#else
 		PostEngineInitHandle = FCoreDelegates::OnPostEngineInit.AddLambda([]()
+#endif
 		{
 			if (!GIsEditor)
 			{
@@ -170,7 +177,11 @@ void FAqueductRuntimeModule::ShutdownModule()
 	// unload would call into unloaded code.
 	if (PostEngineInitHandle.IsValid())
 	{
+#if ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8)
+		FCoreDelegates::GetOnPostEngineInit().Remove(PostEngineInitHandle);
+#else
 		FCoreDelegates::OnPostEngineInit.Remove(PostEngineInitHandle);
+#endif
 		PostEngineInitHandle.Reset();
 	}
 	FAqueductRuntimeGraphSystem::Get().Shutdown();

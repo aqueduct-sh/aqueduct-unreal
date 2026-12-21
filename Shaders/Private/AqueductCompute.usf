@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // AqueductCompute.usf — Aqueduct proof-of-life compute shader.
 //
 // Writes solid red to a UAV texture. Used to validate the full

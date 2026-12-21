@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Compiled graph — pre-resolved flat dispatch list for zero-allocation replay.
 //
 // Mirrors the wgpu engine's CompiledGraph architecture:

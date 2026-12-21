@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Blue-noise dithered float16 → rgba8 conversion.
 // Adds ±0.5 LSB dither per R,G,B channel independently. No dither on alpha.
 // Blue noise texture: 64x64 RGBA8, tiled across the output.

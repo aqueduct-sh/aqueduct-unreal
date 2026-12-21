@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 #include "AqueductLiveLink.h"
 #include "AqueductMaterialManager.h"
 #include "AqueductPaths.h"

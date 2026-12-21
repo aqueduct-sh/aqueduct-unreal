@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // FFI call-site helpers: RAII ownership for strings returned by the Rust
 // library, plus one-line JSON parsing for the FFI's JSON-shaped returns.
 

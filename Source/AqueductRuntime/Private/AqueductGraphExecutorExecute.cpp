@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // AqueductGraphExecutor execution: the full dispatch path (first frame and
 // topology changes), node dispatch, and the GPU resources it binds
 // (placeholders, defaults, scratch pool, dither, mips).
@@ -427,7 +429,7 @@ void FAqueductGraphExecutor::ExecuteFull(FRHICommandListImmediate& RHICmdList)
 			.SetFlags(ETextureCreateFlags::ShaderResource)
 			.SetInitialState(ERHIAccess::SRVCompute);
 
-		FTextureRHIRef Tex = RHICreateTexture(TexDesc);
+		FTextureRHIRef Tex = RHICmdList.CreateTexture(TexDesc);
 		if (Tex.IsValid())
 		{
 			uint32 Stride = 0;
@@ -621,12 +623,12 @@ FShaderResourceViewRHIRef FAqueductGraphExecutor::GetPlaceholderSRV(FRHICommandL
 		.SetFlags(ETextureCreateFlags::ShaderResource)
 		.SetInitialState(ERHIAccess::SRVCompute);
 
-	PlaceholderTexture = RHICreateTexture(Desc);
+	PlaceholderTexture = RHICmdList.CreateTexture(Desc);
 
 	// Upload white pixel data
 	FUpdateTextureRegion2D Region(0, 0, 0, 0, 1, 1);
 	uint8 WhitePixel[4] = { 255, 255, 255, 255 };
-	RHIUpdateTexture2D(PlaceholderTexture, 0, Region, 4, WhitePixel);
+	RHICmdList.UpdateTexture2D(PlaceholderTexture, 0, Region, 4, WhitePixel);
 
 	RHICmdList.Transition(FRHITransitionInfo(PlaceholderTexture, ERHIAccess::Unknown, ERHIAccess::SRVCompute));
 
@@ -655,13 +657,13 @@ FShaderResourceViewRHIRef FAqueductGraphExecutor::GetDefaultColorSRV(
 		.SetFlags(ETextureCreateFlags::ShaderResource)
 		.SetInitialState(ERHIAccess::SRVCompute);
 
-	FTextureRHIRef Texture = RHICreateTexture(Desc);
+	FTextureRHIRef Texture = RHICmdList.CreateTexture(Desc);
 
 	const FFloat16 Pixel[4] = {
 		FFloat16(Color.R), FFloat16(Color.G), FFloat16(Color.B), FFloat16(Color.A)
 	};
 	FUpdateTextureRegion2D Region(0, 0, 0, 0, 1, 1);
-	RHIUpdateTexture2D(Texture, 0, Region, sizeof(Pixel), reinterpret_cast<const uint8*>(Pixel));
+	RHICmdList.UpdateTexture2D(Texture, 0, Region, sizeof(Pixel), reinterpret_cast<const uint8*>(Pixel));
 
 	RHICmdList.Transition(FRHITransitionInfo(Texture, ERHIAccess::Unknown, ERHIAccess::SRVCompute));
 
@@ -692,10 +694,10 @@ FShaderResourceViewRHIRef FAqueductGraphExecutor::GetBlueNoiseSRV(FRHICommandLis
 		.SetFormat(PF_R8G8B8A8)
 		.SetFlags(ETextureCreateFlags::ShaderResource)
 		.SetInitialState(ERHIAccess::SRVCompute);
-	BlueNoiseTexture = RHICreateTexture(Desc);
+	BlueNoiseTexture = RHICmdList.CreateTexture(Desc);
 
 	FUpdateTextureRegion2D Region(0, 0, 0, 0, 64, 64);
-	RHIUpdateTexture2D(BlueNoiseTexture, 0, Region, 64 * 4, Data);
+	RHICmdList.UpdateTexture2D(BlueNoiseTexture, 0, Region, 64 * 4, Data);
 
 	BlueNoiseSRV = RHICmdList.CreateShaderResourceView(
 		BlueNoiseTexture, FRHIViewDesc::CreateTextureSRV()

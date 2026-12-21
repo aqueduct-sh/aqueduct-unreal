@@ -1,8 +1,11 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 #include "AqueductDynamicShader.h"
 #include "GlobalShader.h"
 #include "RHIDefinitions.h"
 #include "Misc/Parse.h"
 #include "HAL/PlatformMisc.h"
+#include "Runtime/Launch/Resources/Version.h"
 
 namespace UE::Aqueduct
 {
@@ -62,7 +65,11 @@ static int32 EvictLeastRecentlyUsed_Locked()
 	// recompile, never a stale-shader reuse. Game thread (we are).
 	if (FGlobalShaderMap* GSM = GetGlobalShaderMap(GMaxRHIFeatureLevel))
 	{
+#if ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 9)
+		GSM->RemoveShaderTypePermutation(&FAqueductDynamicCS::GetStaticType(), Victim);
+#else
 		GSM->RemoveShaderTypePermutaion(&FAqueductDynamicCS::GetStaticType(), Victim);
+#endif
 	}
 #endif
 

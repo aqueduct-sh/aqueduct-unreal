@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Internals shared by the AqueductGraphExecutor translation units.
 
 #pragma once

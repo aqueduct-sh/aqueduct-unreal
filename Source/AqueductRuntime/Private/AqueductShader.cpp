@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 #include "AqueductShader.h"
 
 IMPLEMENT_GLOBAL_SHADER(FAqueductTestCS, "/Plugin/Aqueduct/Private/AqueductCompute.usf", "MainCS", SF_Compute);

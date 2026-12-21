@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 #include "AqueductTextureWriter.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
@@ -260,7 +262,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 			.SetNumMips(MipCount)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
-		Scratch.Packed = RHICreateTexture(Desc);
+		Scratch.Packed = RHICmdList.CreateTexture(Desc);
 
 		const uint32 ScratchW = FMath::Max(1u, Width / 2);
 		const uint32 ScratchH = FMath::Max(1u, Height / 2);
@@ -270,7 +272,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 			.SetFormat(PackPF)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
-		Scratch.MipScratch = RHICreateTexture(ScratchDesc);
+		Scratch.MipScratch = RHICmdList.CreateTexture(ScratchDesc);
 	}
 
 	// ORM roughness composite (cooked-build parity) needs its normal chain in
@@ -291,8 +293,8 @@ static FTextureRHIRef RunDeliveryChainRT(
 			.SetFormat(PF_FloatRGBA)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
-		Scratch.CompositeA = RHICreateTexture(PingDesc);
-		Scratch.CompositeB = RHICreateTexture(PingDesc);
+		Scratch.CompositeA = RHICmdList.CreateTexture(PingDesc);
+		Scratch.CompositeB = RHICmdList.CreateTexture(PingDesc);
 
 		const FRHITextureCreateDesc TopDesc =
 			FRHITextureCreateDesc::Create2D(TEXT("AqueductCompositeTop"))
@@ -300,7 +302,7 @@ static FTextureRHIRef RunDeliveryChainRT(
 			.SetFormat(PackPF)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
-		Scratch.CompositeTop = RHICreateTexture(TopDesc);
+		Scratch.CompositeTop = RHICmdList.CreateTexture(TopDesc);
 	}
 
 	// The delivered texture is the asset's own FAqueductLiveTextureResource — the

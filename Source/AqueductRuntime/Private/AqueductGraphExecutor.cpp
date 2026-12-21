@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // AqueductGraphExecutor core: lifecycle, graph/registry loading, the
 // Rust-computed execution plan, parameters, time, and texture bookkeeping.
 // Compilation lives in AqueductGraphExecutorCompile.cpp, dispatch in
@@ -872,7 +874,7 @@ void FAqueductGraphExecutor::CreateMippedPoolSlots(
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 			.SetInitialState(ERHIAccess::UAVCompute);
 		FAqueductTexture Entry;
-		Entry.Texture = RHICreateTexture(Desc);
+		Entry.Texture = FRHICommandListImmediate::Get().CreateTexture(Desc);
 		Entry.Width = Spec.Width;
 		Entry.Height = Spec.Height;
 		Entry.FormatStr = FormatToken;
@@ -903,7 +905,7 @@ FTextureRHIRef FAqueductGraphExecutor::GetOrCreateNodeTexture(
 		.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::UAV)
 		.SetInitialState(ERHIAccess::UAVCompute);
 
-	FTextureRHIRef Texture = RHICreateTexture(Desc);
+	FTextureRHIRef Texture = FRHICommandListImmediate::Get().CreateTexture(Desc);
 
 	FAqueductTexture Entry;
 	Entry.Texture = Texture;

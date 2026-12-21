@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 #include "AqueductTexture.h"
 #include "AqueductGraphAsset.h"
 #include "Engine/Texture2D.h"

@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // AqueductEditor module: material lifecycle and live-link integration.
 
 #include "AqueductEditorModule.h"

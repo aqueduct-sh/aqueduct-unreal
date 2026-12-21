@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 #include "AqueductPaths.h"
 #include "AqueductFfi.h"
 

@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // AqueductGraphExecutor compiled graph: record the dispatch list once,
 // then replay it every frame with per-node dirty tracking.
 

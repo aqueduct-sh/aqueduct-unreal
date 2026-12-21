@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // AqueductMaterialManager bake pipeline: GPU readback and package persistence.
 
 #include "AqueductMaterialManager.h"
@@ -98,8 +100,7 @@ void FAqueductMaterialManager::EnqueueBakeReadbackCommands(
 		EnqueueBakeCopiesRT(RHICmdList, Targets.Get(), Scratch);
 		if (bBlocking)
 		{
-			RHICmdList.SubmitCommandsAndFlushGPU();
-			RHICmdList.BlockUntilGPUIdle();
+			RHICmdList.SubmitAndBlockUntilGPUIdle();
 		}
 	});
 }
@@ -185,8 +186,7 @@ bool FAqueductMaterialManager::BakeGraph(const FString& GraphFilePath, bool bAll
 	ENQUEUE_RENDER_COMMAND(AqueductBakeExec)([Exec = Executor](FRHICommandListImmediate& RHICmdList)
 	{
 		Exec->Execute(RHICmdList);
-		RHICmdList.SubmitCommandsAndFlushGPU();
-		RHICmdList.BlockUntilGPUIdle();
+		RHICmdList.SubmitAndBlockUntilGPUIdle();
 	});
 	FlushRenderingCommands();
 

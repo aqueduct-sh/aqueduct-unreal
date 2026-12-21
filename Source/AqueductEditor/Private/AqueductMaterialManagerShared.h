@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Helpers shared by the AqueductMaterialManager translation units.
 
 #pragma once

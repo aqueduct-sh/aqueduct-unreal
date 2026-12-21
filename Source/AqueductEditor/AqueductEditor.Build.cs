@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Aqueduct Editor module: material and asset management.
 // Contains NO graph editing UI; the only graph editor is the Aqueduct web app.
 //

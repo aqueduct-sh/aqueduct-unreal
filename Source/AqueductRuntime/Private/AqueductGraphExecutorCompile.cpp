@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // AqueductGraphExecutor shader compilation: Slang -> HLSL via Rust FFI,
 // permutation registration, incremental recompiles keyed on the plan's
 // definition hashes, and cooked-game precompiled metadata.

@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Blit compute shader: copies a texture to a UAV via Load().
 // Handles any source format (R8G8B8A8, FloatRGBA, R32Float, etc.)
 // since Load() returns float4 regardless of source format.

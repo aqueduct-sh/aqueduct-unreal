@@ -1,11 +1,14 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "0.1.19",
+	"VersionName": "0.1.20",
 	"FriendlyName": "Aqueduct",
 	"Description": "Procedural material engine. Live-linked to the Aqueduct editor.",
 	"Category": "Textures",
-	"CreatedBy": "Aqueduct",
+	"CreatedBy": "Aqueduct Systems",
+	"CreatedByURL": "https://aqueduct.sh",
+	"DocsURL": "https://aqueduct.sh/docs/unreal",
+	"SupportURL": "https://aqueduct.sh/docs/support",
 	"EnabledByDefault": false,
 	"CanContainContent": false,
 	"Plugins": [

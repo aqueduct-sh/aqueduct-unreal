@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Aqueduct dynamic node shader template.
 // The actual node code is injected via IncludeVirtualPathToContentsMap at compile time.
 // Each node permutation gets different HLSL injected into the virtual include.

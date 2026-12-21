@@ -1,3 +1,5 @@
+// Copyright Aqueduct Systems. All Rights Reserved.
+
 // Aqueduct Runtime module — GPU compute dispatch via UE's shader system.
 //
 // Shaders are compiled through UE's standard pipeline (.usf → platform bytecode).
