@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/ObjectPtr.h"
 #include "Containers/Ticker.h"
 #include "AqueductAnimated.h"
 #include "AqueductGraphExecutor.h"

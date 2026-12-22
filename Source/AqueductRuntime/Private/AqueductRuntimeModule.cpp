@@ -5,6 +5,7 @@
 #include "AqueductPaths.h"
 #include "AqueductRuntimeGraphSystem.h"
 #include "Modules/ModuleManager.h"
+#include "Engine/Engine.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/CoreDelegates.h"
 #include "Runtime/Launch/Resources/Version.h"

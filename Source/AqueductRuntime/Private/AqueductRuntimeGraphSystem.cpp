@@ -5,6 +5,7 @@
 #include "AqueductPaths.h"
 #include "AqueductTextureWriter.h"
 #include "AqueductLiveTextureResource.h"
+#include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Engine/Texture2D.h"
